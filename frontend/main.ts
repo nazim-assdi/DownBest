@@ -24,6 +24,9 @@ type MediaAnalysis = { title: string; url: string; extractor: string; uploader: 
 type MediaFormat = { formatId: string; ext: string; resolution: string; width: number | null; height: number | null; fps: number | null; filesize: number | null; formatNote: string | null; vcodec: string; acodec: string; isVideo: boolean; isAudio: boolean };
 
 const root = document.querySelector<HTMLDivElement>("#app")!;
+// Keep the app UI in English; prevent the host browser/WebView from auto-translating labels and icons.
+root.setAttribute("translate", "no");
+root.classList.add("notranslate");
 let downloads: Download[] = [];
 let desktopFileActions = false;
 let filter = "all";
