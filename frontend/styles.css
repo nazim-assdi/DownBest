@@ -1,6 +1,6 @@
 :root{
   color-scheme:dark;
-  font-family:Inter,"Segoe UI",system-ui,sans-serif;
+  font-family:"Segoe UI",Roboto,Arial,sans-serif;
   color:#e8eefb;
   background:#090e19;
   font-synthesis:none;
@@ -13,6 +13,7 @@
   --panel:#111a2b;
 }
 *{box-sizing:border-box}
+html,body,button,input,select,textarea{font-family:"Segoe UI",Roboto,Arial,sans-serif}
 html{min-width:320px;background:#090e19}
 body{margin:0;min-width:320px;min-height:100vh;background:radial-gradient(ellipse at 76% 0%,rgba(83,112,202,.15),transparent 34%),#090e19}
 button,input,select,textarea{font:inherit}
