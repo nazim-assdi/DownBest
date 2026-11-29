@@ -132,11 +132,11 @@ impl DownloadManager {
                 let recovered_output = if was_interrupted {
                     item.file_path.as_deref().map(PathBuf::from).filter(|path| path.is_file())
                         .or_else(|| {
-                            #[cfg(not(target_os = "ios"))]
+                            #[cfg(not(any(target_os = "android", target_os = "ios")))]
                             {
                                 find_completed_media_output(&PathBuf::from(&item.destination), &item.id)
                             }
-                            #[cfg(target_os = "ios")]
+                            #[cfg(any(target_os = "android", target_os = "ios"))]
                             {
                                 None
                             }
@@ -2383,27 +2383,6 @@ async fn run_media_download(
         return download_open_hls(url, destination, id, manager, cancel).await;
     }
     Err("This iOS build supports direct HTTP/HTTPS files and open HLS playlists. Generic third-party site extraction is not enabled in the App Store build; use a desktop build for supported yt-dlp extractors where you have download permission.".into())
-}
-
-#[cfg(target_os = "android")]
-fn find_completed_media_output(destination: &Path, id: &str) -> Option<PathBuf> {
-    let marker = format!(" - {id}.");
-    let workspace = destination.join(format!(".downbest-work-{id}"));
-    std::fs::read_dir(workspace).ok()?
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.is_file())
-        .filter(|path| {
-            let Some(name) = path.file_name().and_then(|name| name.to_str()) else { return false; };
-            let lower = name.to_ascii_lowercase();
-            name.contains(&marker)
-                && !lower.ends_with(".part")
-                && !lower.contains(".part-frag")
-                && !lower.ends_with(".ytdl")
-                && !lower.ends_with(".tmp")
-                && !lower.ends_with(".temp")
-        })
-        .max_by_key(|path| std::fs::metadata(path).and_then(|meta| meta.modified()).ok())
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
