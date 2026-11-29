@@ -1,4 +1,4 @@
-name: DownBest Android + Windows EXE builds
+name: DownBest Android APK only
 
 on:
   push:
