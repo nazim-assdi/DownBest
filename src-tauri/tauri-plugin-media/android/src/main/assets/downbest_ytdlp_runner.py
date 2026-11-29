@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib
 import json
 import os
+import re
 import sys
 import traceback
 from urllib.parse import urlsplit
@@ -224,6 +225,52 @@ def inspect(url: str, flat_playlist: bool = True,
         ) from None
 
 
+def _progress_metrics(data: dict[str, Any]) -> tuple[float, int, str]:
+    """Normalize yt-dlp progress using numeric byte counts before display strings.
+
+    Some extractors decorate _percent_str with terminal colour codes. Parsing
+    that display-only value with float() used to throw and silently drop the
+    whole progress callback, which hid YouTube transfer speed on Android.
+    """
+    total = data.get("total_bytes") or data.get("total_bytes_estimate")
+    downloaded = data.get("downloaded_bytes")
+    percent_value: float | None = None
+
+    try:
+        if total is not None and downloaded is not None and float(total) > 0:
+            percent_value = float(downloaded) * 100.0 / float(total)
+    except (TypeError, ValueError, OverflowError):
+        percent_value = None
+
+    if percent_value is None:
+        raw_percent = data.get("_percent")
+        if raw_percent is None:
+            raw_percent = data.get("_percent_str", "0%")
+        match = re.search(r"([-+]?[0-9]+(?:[.,][0-9]+)?)", str(raw_percent))
+        try:
+            percent_value = float(match.group(1).replace(",", ".")) if match else 0.0
+        except (TypeError, ValueError, OverflowError):
+            percent_value = 0.0
+
+    percent_value = max(0.0, min(100.0, percent_value))
+    try:
+        eta = max(0, int(float(data.get("eta") or 0)))
+    except (TypeError, ValueError, OverflowError):
+        eta = 0
+
+    line = f"[download] {percent_value:.1f}%"
+    if total is not None:
+        line += f" of {_format_bytes(total)}"
+    speed = data.get("speed")
+    try:
+        if speed is not None and float(speed) > 0:
+            line += f" at {_format_bytes(speed)}/s"
+    except (TypeError, ValueError, OverflowError):
+        pass
+
+    return percent_value, eta, line
+
+
 def download(url: str, output_template: str, format_selector: str,
              concurrency: int = 8, cookie_file: str = "",
              quickjs_path: str = "", progress_callback: Any = None) -> str:
@@ -240,17 +287,7 @@ def download(url: str, output_template: str, format_selector: str,
             if data.get("status") != "downloading":
                 return
             try:
-                percent = data.get("_percent_str", "0%")
-                if isinstance(percent, str):
-                    percent = percent.replace("%", "").strip()
-                percent_value = float(percent or 0)
-                eta = int(data.get("eta") or 0)
-                total = data.get("total_bytes") or data.get("total_bytes_estimate")
-                speed = data.get("speed")
-                line = (
-                    f"[download] {percent_value:.1f}% of {_format_bytes(total)} "
-                    f"at {_format_bytes(speed)}/s"
-                )
+                percent_value, eta, line = _progress_metrics(data)
                 progress_callback.onProgressUpdate(percent_value, eta, line)
             except Exception as error:
                 # A normal UI callback failure must not abort the transfer, but
