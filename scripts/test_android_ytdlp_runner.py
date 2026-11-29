@@ -62,6 +62,15 @@ def main() -> None:
         fallback_options = runner._base_options(impersonate="chrome")
         assert "impersonate" not in fallback_options
 
+        # An unavailable Facebook format must not fail when an alternate
+        # representation exists. Preserve the exact/quality choice first.
+        assert runner._with_compatible_format_fallback(
+            "best[ext=mp4][acodec!=none]/best[acodec!=none]"
+        ) == "best[ext=mp4][acodec!=none]/best[acodec!=none]/best[acodec!=none]/best"
+        assert runner._with_compatible_format_fallback("137") == "137/best[acodec!=none]/best"
+        assert runner._with_compatible_format_fallback("bestaudio/best") == "bestaudio/best"
+        assert runner._with_compatible_format_fallback("bestvideo[height<=720]/bestvideo") == "bestvideo[height<=720]/bestvideo/bestvideo/best"
+
         assert runner._impersonation_for_url("https://www.facebook.com/watch/") == "firefox"
         assert runner._impersonation_for_url("https://fb.watch/abc123/") == "firefox"
         assert runner._impersonation_for_url("https://www.youtube.com/watch?v=abc") == "chrome"
