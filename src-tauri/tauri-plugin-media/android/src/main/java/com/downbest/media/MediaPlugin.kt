@@ -446,7 +446,7 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
             } catch (error: Exception) {
                 // Keep the most informative Python exception text. The deepest cause can
                 // be a bare AssertionError and would otherwise hide yt-dlp's traceback.
-                var current = error as Throwable
+                var current: Throwable? = error
                 val visited = HashSet<Throwable>()
                 val messages = mutableListOf<String>()
                 while (current !== null && visited.add(current)) {
