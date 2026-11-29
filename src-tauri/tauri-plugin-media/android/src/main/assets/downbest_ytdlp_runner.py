@@ -7,6 +7,7 @@ impersonation are actually available on Android.
 """
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import sys
@@ -54,6 +55,44 @@ def _impersonation_for_url(url: str) -> str:
     return "chrome"
 
 
+_IMPERSONATE_TARGETS: list[tuple[Any, str]] | None = None
+_IMPERSONATE_TARGETS_ERROR = ""
+
+
+def _available_impersonate_targets() -> list[tuple[Any, str]]:
+    """Return targets from yt-dlp's actually registered request handlers.
+
+    Importing curl_cffi alone is not enough: its top-level Python package can
+    load while the Android native backend or yt-dlp adapter cannot. Verify the
+    complete adapter before passing an impersonate option to YoutubeDL.
+    """
+    global _IMPERSONATE_TARGETS, _IMPERSONATE_TARGETS_ERROR
+    if _IMPERSONATE_TARGETS is not None:
+        return _IMPERSONATE_TARGETS
+
+    try:
+        # Importing the adapter performs its own dependency/native-library checks
+        # and registers CurlCFFIRH only when the complete backend is usable.
+        importlib.import_module("yt_dlp.networking._curlcffi")
+        with YoutubeDL({"quiet": True, "no_warnings": True}) as probe:
+            getter = getattr(probe, "_get_available_impersonate_targets", None)
+            if not callable(getter):
+                raise RuntimeError("This yt-dlp build cannot report supported impersonation targets.")
+            _IMPERSONATE_TARGETS = list(getter())
+    except Exception as error:
+        _IMPERSONATE_TARGETS = []
+        _IMPERSONATE_TARGETS_ERROR = f"{type(error).__name__}: {error}"
+
+    return _IMPERSONATE_TARGETS
+
+
+def _select_impersonate_target(client: str) -> Any | None:
+    for target, handler in _available_impersonate_targets():
+        if handler == "curl_cffi" and getattr(target, "client", None) == client:
+            return target
+    return None
+
+
 def _base_options(cookie_file: str = "", quickjs_path: str = "",
                  concurrency: int = 8, impersonate: str = "chrome") -> dict[str, Any]:
     options: dict[str, Any] = {
@@ -79,13 +118,12 @@ def _base_options(cookie_file: str = "", quickjs_path: str = "",
     if quickjs_path and os.path.isfile(quickjs_path):
         options["js_runtimes"] = {"quickjs": {"path": quickjs_path}}
 
-    # curl-cffi is supplied as an Android CPython 3.13 wheel by the build.
-    # Keep normal yt-dlp networking as a fallback on local/dev builds without it.
-    try:
-        import curl_cffi  # noqa: F401
-        options["impersonate"] = impersonate
-    except Exception:
-        pass
+    # Only request a browser fingerprint when yt-dlp confirms that its complete
+    # curl-cffi request handler is registered and supports this browser. Otherwise
+    # keep yt-dlp's default networking instead of crashing in YoutubeDL.__init__.
+    target = _select_impersonate_target(impersonate)
+    if target is not None:
+        options["impersonate"] = target
 
     return options
 
@@ -108,10 +146,16 @@ def get_capabilities() -> str:
         curl_version = getattr(curl_cffi, "__version__", "available")
     except Exception as error:
         curl_version = f"unavailable: {error}"
+    targets = _available_impersonate_targets()
     return json.dumps({
         "yt_dlp_version": yt_dlp_version,
         "yt_dlp_module": yt_dlp_module,
         "curl_cffi": curl_version,
+        "curl_cffi_handler": "available" if targets else "unavailable",
+        "curl_cffi_targets": [
+            str(target) for target, handler in targets if handler == "curl_cffi"
+        ],
+        "curl_cffi_handler_error": _IMPERSONATE_TARGETS_ERROR or None,
         "python": sys.version.split()[0],
     }, ensure_ascii=False)
 
