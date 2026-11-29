@@ -269,9 +269,11 @@ jobs:
         shell: pwsh
         run: choco install nsis --yes --no-progress
       - name: Install frontend dependencies
-        run: npm ci
+        run: npm install
       - name: Build frontend
         run: npm run build
+      - name: Generate Windows app icons
+        run: npm run tauri icon app-icon.svg
       - name: Run download recovery regression tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
       - name: Build Windows 64-bit EXE installer
