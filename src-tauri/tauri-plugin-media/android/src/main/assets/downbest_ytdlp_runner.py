@@ -57,11 +57,6 @@ def _base_options(cookie_file: str = "", quickjs_path: str = "",
         "buffersize": 1024 * 1024,
         "continuedl": True,
         "remote_components": ["ejs:github"],
-        "extractor_args": {
-            "youtube": {
-                "player_client": ["web_safari", "tv_simply", "android"],
-            },
-        },
     }
 
     if cookie_file and os.path.isfile(cookie_file):
