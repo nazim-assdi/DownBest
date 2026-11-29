@@ -315,11 +315,11 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
             val runnerFile = File(root, "downbest_ytdlp_runner.py")
             val runnerVersion = File(root, ".runner-version")
             if (!runnerFile.isFile || !runnerVersion.isFile ||
-                runnerVersion.readText() != "5") {
+                runnerVersion.readText() != "6") {
                 activity.assets.open("downbest_ytdlp_runner.py").buffered().use { input ->
                     runnerFile.outputStream().buffered().use { output -> input.copyTo(output, 64 * 1024) }
                 }
-                runnerVersion.writeText("5")
+                runnerVersion.writeText("6")
             }
 
             val wheelNames = try {
