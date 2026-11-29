@@ -246,7 +246,7 @@ def _progress_metrics(data: dict[str, Any]) -> tuple[float, int, str]:
         raw_percent = data.get("_percent")
         if raw_percent is None:
             raw_percent = data.get("_percent_str", "0%")
-        display_percent = re.sub(r"\\x1b\\[[0-9;]*m", "", str(raw_percent))
+        display_percent = re.sub(r"\x1b\[[0-9;]*m", "", str(raw_percent))
         match = re.search(r"([-+]?[0-9]+(?:[.,][0-9]+)?)", display_percent)
         try:
             percent_value = float(match.group(1).replace(",", ".")) if match else 0.0
