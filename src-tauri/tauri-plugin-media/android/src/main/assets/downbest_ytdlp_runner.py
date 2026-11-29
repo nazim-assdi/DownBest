@@ -93,6 +93,34 @@ def _select_impersonate_target(client: str) -> Any | None:
     return None
 
 
+def _with_compatible_format_fallback(selector: str) -> str:
+    """Keep the requested quality first, then fall back to valid yt-dlp choices.
+
+    Facebook frequently exposes non-MP4 or separately encoded formats. A strict
+    MP4+audio selector can therefore match nothing even though the video is
+    downloadable. yt-dlp's '/' operator tries each choice in order.
+    """
+    requested = (selector or "").strip()
+    if not requested:
+        return "best"
+
+    if requested.startswith("bestaudio"):
+        return requested if requested.endswith("/best") else requested + "/bestaudio/best"
+
+    if requested.startswith("bestvideo"):
+        # Preserve the user's video-only preference as long as a video-only
+        # format exists; allow a combined best format only as the last resort.
+        return requested if requested.endswith("/best") else requested + "/bestvideo/best"
+
+    if requested.endswith("/best"):
+        return requested
+
+    # Exact format IDs and restrictive quality selectors remain first. If they
+    # are absent for this particular Facebook post, select the best available
+    # audio+video format, then any available media format.
+    return requested + "/best[acodec!=none]/best"
+
+
 def _base_options(cookie_file: str = "", quickjs_path: str = "",
                  concurrency: int = 8, impersonate: str = "chrome") -> dict[str, Any]:
     options: dict[str, Any] = {
@@ -201,7 +229,7 @@ def download(url: str, output_template: str, format_selector: str,
              quickjs_path: str = "", progress_callback: Any = None) -> str:
     options = _base_options(cookie_file, quickjs_path, concurrency, _impersonation_for_url(url))
     options["outtmpl"] = output_template
-    options["format"] = format_selector
+    options["format"] = _with_compatible_format_fallback(format_selector)
     options["noplaylist"] = True
     options["progress_hooks"] = []
 
