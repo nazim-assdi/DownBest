@@ -42,7 +42,7 @@ svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 .sidebar-info small{font-size:9px;color:#7788a7}
 .sidebar-foot{margin-top:auto;color:#657594;font-size:8px;letter-spacing:1.3px;display:flex;flex-direction:column;gap:16px}
 .sidebar-foot small{border-top:1px solid var(--line);padding-top:16px}
-.main{max-width:1480px;width:100%;padding:31px clamp(20px,4vw,58px) 24px;margin:0 auto}
+.main{max-width:none;width:100%;min-width:0;padding:28px clamp(18px,2vw,40px) 24px;margin:0}
 header{display:flex;align-items:center;justify-content:space-between;margin-bottom:23px}
 h1{font-size:27px;font-weight:820;letter-spacing:-1.1px;margin:5px 0 0}
 .right-head{display:flex;align-items:center;gap:9px;color:#96a5c1;font-size:10px;font-weight:650}
@@ -608,7 +608,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 .media-select-tools span {font-size:9px; color:#b8c8e3; font-weight:750; margin-right:4px}
 .media-select-tools button {padding:7px 10px;font-size:9px}
 .media-entry-list {
-  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px;
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr)); gap:10px;
   max-height:540px; overflow:auto; padding:1px 3px 3px 1px;
 }
 .media-entry {
