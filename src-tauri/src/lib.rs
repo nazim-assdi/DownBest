@@ -2438,6 +2438,33 @@ where
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
+async fn migrate_legacy_media_workspace(id: &str, current: &Path) -> Result<(), String> {
+    let legacy = job_work_dir(id).join("media");
+    if legacy == current || fs::metadata(&legacy).await.is_err() {
+        return Ok(());
+    }
+
+    fs::create_dir_all(current).await
+        .map_err(|error| format!("Could not prepare the persistent media workspace: {error}"))?;
+    let mut entries = fs::read_dir(&legacy).await
+        .map_err(|error| format!("Could not read the previous media workspace: {error}"))?;
+    while let Some(entry) = entries.next_entry().await
+        .map_err(|error| format!("Could not inspect the previous media workspace: {error}"))? {
+        if !entry.file_type().await
+            .map_err(|error| format!("Could not inspect a previous media part: {error}"))?.is_file() {
+            continue;
+        }
+        let target = current.join(entry.file_name());
+        if fs::metadata(&target).await.is_ok() {
+            continue;
+        }
+        fs::copy(entry.path(), &target).await
+            .map_err(|error| format!("Could not restore an interrupted media part: {error}"))?;
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 async fn run_media_download(
     app: &AppHandle, manager: &DownloadManager, id: &str, url: &Url, kind: &str,
     destination: &Path, concurrency: usize, cookies_file: Option<&str>,
@@ -2452,6 +2479,7 @@ async fn run_media_download(
     let media_work_dir = destination.join(format!(".downbest-work-{id}"));
     fs::create_dir_all(&media_work_dir).await
         .map_err(|error| format!("Could not prepare private media download workspace: {error}"))?;
+    migrate_legacy_media_workspace(id, &media_work_dir).await?;
     let mut command = Command::new(&yt_dlp);
     configure_tool_environment(&mut command, &yt_dlp);
     configure_no_console(&mut command);
@@ -2915,6 +2943,27 @@ mod lite_mode_tests {
             .expect("recover final media file");
         assert_eq!(recovered, final_file);
         std::fs::remove_dir_all(root).expect("remove media output folder");
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[tokio::test]
+    async fn legacy_windows_media_parts_are_migrated_before_resume() {
+        let root = std::env::temp_dir().join(format!("downbest-legacy-media-{}", Uuid::new_v4()));
+        let id = format!("legacy-{}", Uuid::new_v4().simple());
+        let destination = root.join("Downloads");
+        let current = destination.join(format!(".downbest-work-{id}"));
+        let legacy = super::job_work_dir(&id).join("media");
+        std::fs::create_dir_all(&legacy).expect("create legacy temp work directory");
+        let partial = legacy.join("Old media file.mp4.part");
+        std::fs::write(&partial, vec![9u8; 2048]).expect("write legacy partial file");
+
+        super::migrate_legacy_media_workspace(&id, &current).await
+            .expect("migrate legacy media workspace");
+        let migrated = current.join("Old media file.mp4.part");
+        assert_eq!(std::fs::metadata(&migrated).expect("migrated file").len(), 2048);
+
+        std::fs::remove_dir_all(super::job_work_dir(&id)).expect("remove legacy workspace");
+        std::fs::remove_dir_all(root).expect("remove test workspace");
     }
 
     #[test]
