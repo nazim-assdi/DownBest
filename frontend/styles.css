@@ -1227,3 +1227,37 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 :root[data-theme="light"] .media-entry-options select{background:#fffef7;color:#344331;border-color:#cbd7c6}
 :root[data-theme="light"] .media-select-mark{background:#fff;border-color:#aab9a6}
 @media(max-width:650px){.media-entry{grid-template-columns:1fr}.media-entry-options{padding-left:40px}.media-entry-progress{padding-left:40px}}
+
+
+/* Keep long analysis titles, URLs and extractor errors inside their own panels. */
+.media-library,.media-library * {min-width:0}
+.media-library-top h2,
+.media-preview-caption,
+.media-preview-caption b,
+.media-error,
+.media-entry-text,
+.media-entry-text b,
+.media-entry-text small {
+  max-width:100%;
+  overflow-wrap:anywhere;
+  word-break:break-word;
+  white-space:normal;
+}
+.media-entry-text {flex:1 1 0}
+.media-entry-text b {
+  display:-webkit-box;
+  -webkit-line-clamp:3;
+  -webkit-box-orient:vertical;
+  overflow:hidden;
+}
+.media-error {line-height:1.55}
+.transfer-title-row>b {
+  flex:1 1 180px;
+  white-space:normal;
+  overflow-wrap:anywhere;
+  word-break:break-word;
+  display:-webkit-box;
+  -webkit-line-clamp:2;
+  -webkit-box-orient:vertical;
+}
+.transfer-url {white-space:normal;overflow-wrap:anywhere;word-break:break-word}
