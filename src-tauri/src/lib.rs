@@ -385,20 +385,15 @@ fn view_of(record: &DownloadRecord) -> DownloadView {
         .map(|n| (downloaded as f64 / n as f64 * 100.0).clamp(0.0, 100.0)).unwrap_or(0.0);
     let progress = record.progress_override.unwrap_or(calculated);
     let elapsed = record.started.elapsed().as_secs_f64().max(0.5);
-    let is_media_transfer = record.media_activity.is_some() || record.media_title.is_some();
     let average_speed = (downloaded as f64 / elapsed) as u64;
     DownloadView {
         id: record.id.clone(), url: record.url.clone(), file_name: record.file_name.clone(),
         kind: record.kind.clone(), status: record.status.clone(), destination: record.destination.clone(),
         file_path: record.file_path.clone(), downloaded_bytes: downloaded, total_bytes: record.total,
+        // Use yt-dlp's live sample when available. If a source omits its speed
+        // callback, still expose a useful transfer average instead of showing 0.
         speed_bytes_sec: if matches!(record.status.as_str(), "Downloading" | "Extracting media") {
-            if record.speed_bytes_sec > 0 {
-                record.speed_bytes_sec
-            } else if is_media_transfer {
-                0
-            } else {
-                average_speed
-            }
+            if record.speed_bytes_sec > 0 { record.speed_bytes_sec } else { average_speed }
         } else { 0 },
         progress, error: record.error.clone(),
         media_title: record.media_title.clone(),
@@ -831,6 +826,8 @@ struct MediaAnalysis {
     is_playlist: bool,
     entry_count: usize,
     entries: Vec<MediaEntry>,
+    #[serde(default)]
+    formats: Vec<MediaFormat>,
 }
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -927,6 +924,9 @@ fn parse_media_analysis(raw: &str, source_url: &str) -> Result<MediaAnalysis, St
     }
     let entry_count = json.get("playlist_count").and_then(|item| item.as_u64())
         .map(|count| count as usize).unwrap_or(entries.len());
+    // A single-video extract already contains its downloadable formats. Reuse
+    // them instead of making a second, identical YouTube metadata request.
+    let formats = parse_media_formats_value(&json).unwrap_or_default();
     Ok(MediaAnalysis {
         title, url, extractor,
         uploader: json_text(&json, &["uploader", "channel", "creator"]),
@@ -935,11 +935,10 @@ fn parse_media_analysis(raw: &str, source_url: &str) -> Result<MediaAnalysis, St
         is_playlist,
         entry_count,
         entries,
+        formats,
     })
 }
-fn parse_media_formats(raw: &str) -> Result<Vec<MediaFormat>, String> {
-    let json: serde_json::Value = serde_json::from_str(raw.trim())
-        .map_err(|error| format!("The media service returned invalid format data: {error}"))?;
+fn parse_media_formats_value(json: &serde_json::Value) -> Result<Vec<MediaFormat>, String> {
     let formats = json.get("formats").and_then(|items| items.as_array())
         .ok_or_else(|| "No downloadable formats were returned for this link. The video may be private, blocked, or require a newer extractor.".to_string())?;
     let mut result = Vec::new();
@@ -971,6 +970,12 @@ fn parse_media_formats(raw: &str) -> Result<Vec<MediaFormat>, String> {
         return Err("No downloadable formats were found. Try another public link.".into());
     }
     Ok(result)
+}
+
+fn parse_media_formats(raw: &str) -> Result<Vec<MediaFormat>, String> {
+    let json: serde_json::Value = serde_json::from_str(raw.trim())
+        .map_err(|error| format!("The media service returned invalid format data: {error}"))?;
+    parse_media_formats_value(&json)
 }
 
 #[tauri::command]
