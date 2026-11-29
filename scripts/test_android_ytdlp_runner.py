@@ -71,6 +71,27 @@ def main() -> None:
         assert runner._with_compatible_format_fallback("bestaudio/best") == "bestaudio/best"
         assert runner._with_compatible_format_fallback("bestvideo[height<=720]/bestvideo") == "bestvideo[height<=720]/bestvideo/bestvideo/best"
 
+        # Prefer exact numeric byte counts so ANSI-decorated progress strings
+        # cannot suppress the Android callback or hide the YouTube speed.
+        percent, eta, line = runner._progress_metrics({
+            "downloaded_bytes": 5 * 1024,
+            "total_bytes": 10 * 1024,
+            "speed": 2 * 1024,
+            "eta": 4,
+            "_percent_str": "\\x1b[0;94m99.9%\\x1b[0m",
+        })
+        assert percent == 50.0
+        assert eta == 4
+        assert "of 10.0KiB" in line
+        assert "at 2.0KiB/s" in line
+
+        # When byte totals are unavailable, extract a numeric percentage from
+        # the display field even when terminal formatting codes are present.
+        percent, _, _ = runner._progress_metrics({
+            "_percent_str": "\\x1b[0;92m33.3%\\x1b[0m",
+        })
+        assert percent == 33.3
+
         assert runner._impersonation_for_url("https://www.facebook.com/watch/") == "firefox"
         assert runner._impersonation_for_url("https://fb.watch/abc123/") == "firefox"
         assert runner._impersonation_for_url("https://www.youtube.com/watch?v=abc") == "chrome"
