@@ -11,6 +11,7 @@ import json
 import os
 import sys
 import traceback
+from urllib.parse import urlsplit
 from typing import Any
 
 from yt_dlp import YoutubeDL
@@ -42,8 +43,19 @@ def _format_bytes(value: Any) -> str:
     return f"{number:.1f}TiB"
 
 
+def _impersonation_for_url(url: str) -> str:
+    """Facebook sometimes requires a Firefox TLS/browser fingerprint."""
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+    except Exception:
+        host = ""
+    if host == "facebook.com" or host.endswith(".facebook.com") or host == "fb.watch":
+        return "firefox"
+    return "chrome"
+
+
 def _base_options(cookie_file: str = "", quickjs_path: str = "",
-                 concurrency: int = 8) -> dict[str, Any]:
+                 concurrency: int = 8, impersonate: str = "chrome") -> dict[str, Any]:
     options: dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
@@ -71,7 +83,7 @@ def _base_options(cookie_file: str = "", quickjs_path: str = "",
     # Keep normal yt-dlp networking as a fallback on local/dev builds without it.
     try:
         import curl_cffi  # noqa: F401
-        options["impersonate"] = "chrome"
+        options["impersonate"] = impersonate
     except Exception:
         pass
 
@@ -106,7 +118,7 @@ def get_capabilities() -> str:
 
 def inspect(url: str, flat_playlist: bool = True,
             cookie_file: str = "", quickjs_path: str = "") -> str:
-    options = _base_options(cookie_file, quickjs_path)
+    options = _base_options(cookie_file, quickjs_path, impersonate=_impersonation_for_url(url))
     if flat_playlist:
         options["extract_flat"] = "in_playlist"
         options["noplaylist"] = False
@@ -143,7 +155,7 @@ def inspect(url: str, flat_playlist: bool = True,
 def download(url: str, output_template: str, format_selector: str,
              concurrency: int = 8, cookie_file: str = "",
              quickjs_path: str = "", progress_callback: Any = None) -> str:
-    options = _base_options(cookie_file, quickjs_path, concurrency)
+    options = _base_options(cookie_file, quickjs_path, concurrency, _impersonation_for_url(url))
     options["outtmpl"] = output_template
     options["format"] = format_selector
     options["noplaylist"] = True
