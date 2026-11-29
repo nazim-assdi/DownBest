@@ -1261,3 +1261,17 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
   -webkit-box-orient:vertical;
 }
 .transfer-url {white-space:normal;overflow-wrap:anywhere;word-break:break-word}
+
+
+/* Small neutral product footer, kept inside the main content column. */
+.app-footer {
+  width:100%;
+  margin-top:24px;
+  padding:14px 12px calc(14px + env(safe-area-inset-bottom, 0px));
+  border-top:1px solid var(--line, rgba(128,150,180,.18));
+  color:var(--muted, #8493aa);
+  text-align:center;
+  font-size:11px;
+  font-weight:800;
+  letter-spacing:1.8px;
+}
