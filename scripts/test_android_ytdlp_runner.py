@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Offline regression checks for the Android yt-dlp runner.
+
+The CI job extracts the exact yt-dlp wheel that is bundled into the APK, then
+runs these checks on the host Python. No network access or Android device is
+needed for these API-contract tests.
+"""
+from __future__ import annotations
+
+import importlib.util
+import pathlib
+import sys
+import tempfile
+import zipfile
+
+
+def main() -> None:
+    if len(sys.argv) != 3:
+        raise SystemExit("usage: test_android_ytdlp_runner.py <yt-dlp-wheel> <runner.py>")
+
+    wheel_path = pathlib.Path(sys.argv[1])
+    runner_path = pathlib.Path(sys.argv[2])
+    if not wheel_path.is_file() or not runner_path.is_file():
+        raise SystemExit("The Android yt-dlp wheel or runner source is missing.")
+
+    with tempfile.TemporaryDirectory(prefix="downbest-ytdlp-test-") as temp:
+        package_root = pathlib.Path(temp)
+        with zipfile.ZipFile(wheel_path) as wheel:
+            wheel.extractall(package_root)
+        sys.path.insert(0, str(package_root))
+
+        spec = importlib.util.spec_from_file_location("downbest_ytdlp_runner", runner_path)
+        if spec is None or spec.loader is None:
+            raise SystemExit("Could not load the Android yt-dlp runner.")
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+
+        from yt_dlp.networking.impersonate import ImpersonateTarget
+
+        chrome = ImpersonateTarget("chrome", "151", "windows", "10")
+        firefox = ImpersonateTarget("firefox", "153", "windows", "10")
+
+        # yt-dlp's Python API checks handler targets before parsing CLI-style
+        # strings. Passing "chrome" caused AssertionError in
+        # ImpersonateRequestHandler.is_supported_target(); the API requires an
+        # ImpersonateTarget instance.
+        runner._available_impersonate_targets = lambda: [
+            (chrome, "curl_cffi"),
+            (firefox, "curl_cffi"),
+        ]
+        chrome_options = runner._base_options(impersonate="chrome")
+        assert chrome_options.get("impersonate") is chrome
+        assert isinstance(chrome_options["impersonate"], ImpersonateTarget)
+        firefox_options = runner._base_options(impersonate="firefox")
+        assert firefox_options.get("impersonate") is firefox
+        assert isinstance(firefox_options["impersonate"], ImpersonateTarget)
+
+        # If the Android curl-cffi adapter is absent or its native library fails
+        # to load, the runner must omit impersonation and continue with yt-dlp's
+        # regular networking instead of failing in YoutubeDL.__init__.
+        runner._available_impersonate_targets = lambda: []
+        fallback_options = runner._base_options(impersonate="chrome")
+        assert "impersonate" not in fallback_options
+
+        assert runner._impersonation_for_url("https://www.facebook.com/watch/") == "firefox"
+        assert runner._impersonation_for_url("https://fb.watch/abc123/") == "firefox"
+        assert runner._impersonation_for_url("https://www.youtube.com/watch?v=abc") == "chrome"
+
+        print("Android yt-dlp runner regression checks passed: typed impersonation targets and safe fallback.")
+
+
+if __name__ == "__main__":
+    main()
