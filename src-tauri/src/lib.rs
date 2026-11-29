@@ -115,7 +115,7 @@ impl DownloadManager {
         items.sort_by_key(|item| match item.status.as_str() {
             "Completed" => 0,
             "Paused" | "Failed" => 1,
-            "Queued" | "Connecting" | "Extracting media" | "Downloading" | "Retrying" => 2,
+            "Queued" | "Connecting" | "Extracting media" | "Downloading" | "Retrying" | "Pausing" => 2,
             _ => 3,
         });
         let mut seen_media = HashSet::new();
@@ -125,18 +125,18 @@ impl DownloadManager {
             for item in items {
                 let was_cancelled = item.cancel_requested;
                 let was_interrupted = matches!(item.status.as_str(),
-                    "Queued" | "Connecting" | "Extracting media" | "Downloading" | "Retrying");
+                    "Queued" | "Connecting" | "Extracting media" | "Downloading" | "Retrying" | "Pausing");
                 // A final output can be committed just before the app exits but before
                 // the queue status is persisted as Completed. Recover that file rather
                 // than automatically downloading the same media again on next launch.
                 let recovered_output = if was_interrupted {
                     item.file_path.as_deref().map(PathBuf::from).filter(|path| path.is_file())
                         .or_else(|| {
-                            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                            #[cfg(not(target_os = "ios"))]
                             {
                                 find_completed_media_output(&PathBuf::from(&item.destination), &item.id)
                             }
-                            #[cfg(any(target_os = "android", target_os = "ios"))]
+                            #[cfg(target_os = "ios")]
                             {
                                 None
                             }
@@ -344,16 +344,22 @@ fn cleanup_cancelled_files(manager: &DownloadManager, id: &str) {
 fn partial_bytes_for(record: &DownloadRecord) -> u64 {
     let mut bytes = 0u64;
     let mut found_partial = false;
+    let destination = PathBuf::from(&record.destination);
+
+    // Direct HTTP downloads persist a single temporary file beside the final path.
     if let Some(target) = record.file_path.as_ref() {
         let temp = PathBuf::from(format!("{}.downbest-{}.tmp", target, record.id));
         if let Ok(meta) = std::fs::metadata(temp) {
-            bytes = meta.len();
+            bytes = bytes.saturating_add(meta.len());
             found_partial = true;
         }
     }
+
+    // Segmented HTTP downloads use a private work directory. Keep reading the
+    // legacy temp path too so downloads made by older app versions can resume.
     for parts in [
         job_work_dir(&record.id).join("http-parts"),
-        PathBuf::from(&record.destination).join(format!(".downbest-{}", record.id)),
+        destination.join(format!(".downbest-{}", record.id)),
     ] {
         if let Ok(entries) = std::fs::read_dir(parts) {
             for entry in entries.flatten() {
@@ -366,6 +372,36 @@ fn partial_bytes_for(record: &DownloadRecord) -> u64 {
             }
         }
     }
+
+    // yt-dlp keeps interrupted media downloads in a separate workspace. The
+    // Android runner uses Downloads/.downbest-work-<id>; older Windows builds
+    // used %TEMP%/DownBest/work/<id>/media. Scan both locations after restart.
+    for media_dir in [
+        destination.join(format!(".downbest-work-{}", record.id)),
+        job_work_dir(&record.id).join("media"),
+    ] {
+        let Ok(entries) = std::fs::read_dir(media_dir) else { continue; };
+        let mut part_bytes = 0u64;
+        let mut fragment_bytes = 0u64;
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            let Ok(metadata) = entry.metadata() else { continue; };
+            if !metadata.is_file() || name.ends_with(".ytdl") || name.ends_with(".tmp") {
+                continue;
+            }
+            if name.ends_with(".part") {
+                part_bytes = part_bytes.saturating_add(metadata.len());
+            } else if name.contains(".part-frag") {
+                fragment_bytes = fragment_bytes.saturating_add(metadata.len());
+            }
+        }
+        let media_bytes = if part_bytes > 0 { part_bytes } else { fragment_bytes };
+        if media_bytes > 0 {
+            bytes = bytes.saturating_add(media_bytes);
+            found_partial = true;
+        }
+    }
+
     if found_partial { bytes } else { record.downloaded.load(Ordering::Relaxed) }
 }
 
@@ -2349,6 +2385,27 @@ async fn run_media_download(
     Err("This iOS build supports direct HTTP/HTTPS files and open HLS playlists. Generic third-party site extraction is not enabled in the App Store build; use a desktop build for supported yt-dlp extractors where you have download permission.".into())
 }
 
+#[cfg(target_os = "android")]
+fn find_completed_media_output(destination: &Path, id: &str) -> Option<PathBuf> {
+    let marker = format!(" - {id}.");
+    let workspace = destination.join(format!(".downbest-work-{id}"));
+    std::fs::read_dir(workspace).ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file())
+        .filter(|path| {
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else { return false; };
+            let lower = name.to_ascii_lowercase();
+            name.contains(&marker)
+                && !lower.ends_with(".part")
+                && !lower.contains(".part-frag")
+                && !lower.ends_with(".ytdl")
+                && !lower.ends_with(".tmp")
+                && !lower.ends_with(".temp")
+        })
+        .max_by_key(|path| std::fs::metadata(path).and_then(|meta| meta.modified()).ok())
+}
+
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn find_completed_media_output(destination: &Path, id: &str) -> Option<PathBuf> {
     let prefix = id.chars().take(8).collect::<String>();
@@ -2411,7 +2468,9 @@ async fn run_media_download(
         "yt-dlp was not found. Install yt-dlp or place it in the app's tools folder to download from media sites.".to_string())?;
     let has_ffmpeg = find_tool(app, "ffmpeg").is_some();
     let aria2 = find_tool(app, "aria2c");
-    let media_work_dir = job_work_dir(id).join("media");
+    // Keep the media work directory beside the selected destination so it
+    // survives app restarts and Windows temp-folder cleanup.
+    let media_work_dir = destination.join(format!(".downbest-work-{id}"));
     fs::create_dir_all(&media_work_dir).await
         .map_err(|error| format!("Could not prepare private media download workspace: {error}"))?;
     let mut command = Command::new(&yt_dlp);
@@ -2420,6 +2479,7 @@ async fn run_media_download(
     // Use a real browser-like TLS handshake for site extractors and media requests.
     command.arg("--impersonate").arg("chrome")
         .arg("--no-playlist").arg("--newline").arg("--progress").arg("--continue")
+        .arg("--no-overwrites").arg("--keep-fragments")
         .arg("--socket-timeout").arg("20")
         .arg("--retries").arg("4").arg("--fragment-retries").arg("4")
         .arg("--extractor-retries").arg("2").arg("--file-access-retries").arg("2")
@@ -2876,6 +2936,46 @@ mod lite_mode_tests {
             .expect("recover final media file");
         assert_eq!(recovered, final_file);
         std::fs::remove_dir_all(root).expect("remove media output folder");
+    }
+
+    #[test]
+    fn media_partial_files_are_found_after_restart_even_without_a_final_file_path() {
+        let root = std::env::temp_dir().join(format!("downbest-media-resume-{}", Uuid::new_v4()));
+        let destination = root.join("Downloads");
+        let id = "resume-job-1234567890";
+        let workspace = destination.join(format!(".downbest-work-{id}"));
+        std::fs::create_dir_all(&workspace).expect("create persisted media workspace");
+        let partial = workspace.join(format!("Example video - {id}.mp4.part"));
+        std::fs::write(&partial, vec![7u8; 4096]).expect("write yt-dlp partial file");
+
+        let record = super::DownloadRecord {
+            id: id.to_string(),
+            url: "https://example.test/video".into(),
+            file_name: "Example video.mp4".into(),
+            kind: "auto".into(),
+            status: "Paused".into(),
+            destination: destination.display().to_string(),
+            file_path: None,
+            downloaded: Arc::new(AtomicU64::new(0)),
+            total: None,
+            started: Instant::now(),
+            error: None,
+            cancel: CancellationToken::new(),
+            progress_override: None,
+            speed_bytes_sec: 0,
+            concurrency: 8,
+            etag: None,
+            last_modified: None,
+            cookies_file: None,
+            format_selector: None,
+            media_title: None,
+            media_thumbnail: None,
+            media_activity: None,
+            cancel_requested: Arc::new(AtomicBool::new(false)),
+        };
+
+        assert_eq!(super::partial_bytes_for(&record), 4096);
+        std::fs::remove_dir_all(root).expect("remove test workspace");
     }
 
     #[test]
@@ -3548,12 +3648,32 @@ pub fn run() {
         .manage(DownloadManager::default())
         .setup(|app| {
             if let Ok(directory) = app.path().app_data_dir() {
-                let manager = app.state::<DownloadManager>();
+                    let manager = app.state::<DownloadManager>().inner().clone();
                 let interrupted = manager.restore_queue(directory.join("queue.json"));
-                let manager = manager.inner().clone();
-                let handle = app.handle().clone();
-                for id in interrupted {
-                    let _ = resume_download_inner(handle.clone(), &manager, id, true);
+                if !interrupted.is_empty() {
+                    let handle = app.handle().clone();
+                    tauri::async_runtime::spawn(async move {
+                        // Let mobile plugins and the app runtime finish initializing
+                        // before recovered downloads call into native media engines.
+                        tokio::time::sleep(std::time::Duration::from_millis(650)).await;
+                        for id in interrupted {
+                            if let Err(error) = resume_download_inner(
+                                handle.clone(), &manager, id.clone(), true
+                            ) {
+                                let still_queued = manager.records.lock().ok()
+                                    .and_then(|records| records.get(&id).map(|record| record.status == "Queued"))
+                                    .unwrap_or(false);
+                                if still_queued {
+                                    set_status(
+                                        &manager,
+                                        &id,
+                                        "Failed",
+                                        Some(format!("Could not resume after restart: {error}")),
+                                    );
+                                }
+                            }
+                        }
+                    });
                 }
             }
             Ok(())
