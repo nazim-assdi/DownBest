@@ -3406,6 +3406,10 @@ mod lite_mode_tests {
                         Err(error) => panic!("timed out waiting for HTTP request {step}: {error}"),
                     }
                 };
+                // On Windows, accepted sockets can inherit the listener's non-blocking
+                // mode. Restore blocking mode before reading the request; the read
+                // timeout below still bounds a stalled local test client.
+                socket.set_nonblocking(false).expect("set blocking HTTP connection");
                 socket.set_read_timeout(Some(std::time::Duration::from_secs(5))).ok();
                 let mut request = Vec::new();
                 let mut buffer = [0u8; 1024];
