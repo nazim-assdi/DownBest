@@ -136,8 +136,8 @@ def inspect(url: str, flat_playlist: bool = True,
         stack = traceback.format_exc(limit=14)
         raise RuntimeError(
             f"yt-dlp {version} ({module_path}) inspect failed with "
-            f"{type(error).__name__}: {error}\\n{stack}"
-        ) from error
+            f"{type(error).__name__}: {error}" + chr(10) + stack
+        ) from None
 
 
 def download(url: str, output_template: str, format_selector: str,
