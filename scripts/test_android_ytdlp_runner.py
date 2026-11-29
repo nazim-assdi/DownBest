@@ -78,7 +78,7 @@ def main() -> None:
             "total_bytes": 10 * 1024,
             "speed": 2 * 1024,
             "eta": 4,
-            "_percent_str": "\\x1b[0;94m99.9%\\x1b[0m",
+            "_percent_str": chr(27) + "[0;94m99.9%" + chr(27) + "[0m",
         })
         assert percent == 50.0
         assert eta == 4
@@ -88,7 +88,7 @@ def main() -> None:
         # When byte totals are unavailable, extract a numeric percentage from
         # the display field even when terminal formatting codes are present.
         percent, _, _ = runner._progress_metrics({
-            "_percent_str": "\\x1b[0;92m33.3%\\x1b[0m",
+            "_percent_str": chr(27) + "[0;92m33.3%" + chr(27) + "[0m",
         })
         assert percent == 33.3
 
