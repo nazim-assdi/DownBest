@@ -614,7 +614,7 @@ async function autoProcessPastedLinks() {
           .replace(/^(?:Error|Exception):\s*/i, "")
           .replace(/\s+/g, " ")
           .trim()
-          .slice(0, 420);
+          .slice(0, 1000);
         document.querySelector<HTMLElement>("#media-title")!.textContent = "Unavailable";
         error.textContent = denied
           ? `HTTP 403 · Source refused the request. ${details}`
