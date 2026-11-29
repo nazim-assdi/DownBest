@@ -137,7 +137,12 @@ def _base_options(cookie_file: str = "", quickjs_path: str = "",
         "file_access_retries": 2,
         "concurrent_fragment_downloads": max(1, min(int(concurrency or 8), 16)),
         "buffersize": 1024 * 1024,
+        # Keep yt-dlp's resumable .part/fragment files and never overwrite
+        # an existing partial output when the app is restarted.
         "continuedl": True,
+        "nopart": False,
+        "overwrites": False,
+        "keep_fragments": True,
         "remote_components": ["ejs:github"],
     }
 
