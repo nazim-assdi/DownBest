@@ -15,63 +15,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  windows-exe:
-    name: Windows EXE
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Prepare bundled media tools (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $tools = "src-tauri/tools"
-          New-Item -ItemType Directory -Force -Path $tools | Out-Null
-          Invoke-WebRequest "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -OutFile "$tools/yt-dlp.exe"
-          $ariaZip = "$env:RUNNER_TEMP/aria2.zip"
-          Invoke-WebRequest "https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0-win-64bit-build1.zip" -OutFile $ariaZip
-          Expand-Archive $ariaZip "$env:RUNNER_TEMP/aria2" -Force
-          $ariaExe = Get-ChildItem "$env:RUNNER_TEMP/aria2" -Recurse -Filter aria2c.exe | Select-Object -First 1
-          if (-not $ariaExe) { throw "aria2c.exe was not found in the upstream release." }
-          Copy-Item $ariaExe.FullName "$tools/aria2c.exe"
-          Get-ChildItem $ariaExe.DirectoryName -File | Where-Object { $_.Extension -eq ".dll" } | Copy-Item -Destination $tools
-          $ffZip = "$env:RUNNER_TEMP/ffmpeg.zip"
-          Invoke-WebRequest "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl.zip" -OutFile $ffZip
-          Expand-Archive $ffZip "$env:RUNNER_TEMP/ffmpeg" -Force
-          $ffExe = Get-ChildItem "$env:RUNNER_TEMP/ffmpeg" -Recurse -Filter ffmpeg.exe | Select-Object -First 1
-          if (-not $ffExe) { throw "FFmpeg executable was not found in the LGPL build." }
-          Get-ChildItem $ffExe.DirectoryName -File | Copy-Item -Destination $tools
-          $denoZip = "$env:RUNNER_TEMP/deno.zip"
-          Invoke-WebRequest "https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-pc-windows-msvc.zip" -OutFile $denoZip
-          Expand-Archive $denoZip "$env:RUNNER_TEMP/deno" -Force
-          Copy-Item "$env:RUNNER_TEMP/deno/deno.exe" "$tools/deno.exe"
-          Get-ChildItem $tools -File | ForEach-Object { if ($_.Extension -eq ".exe") { Unblock-File $_ } }
-      - name: Verify bundled tools
-        shell: bash
-        run: |
-          find src-tauri/tools -maxdepth 2 -type f -print
-          test -f src-tauri/tools/yt-dlp -o -f src-tauri/tools/yt-dlp.exe
-          test -f src-tauri/tools/aria2c -o -f src-tauri/tools/aria2c.exe
-          test -f src-tauri/tools/ffmpeg -o -f src-tauri/tools/ffmpeg.exe
-          test -f src-tauri/tools/deno -o -f src-tauri/tools/deno.exe
-          if [[ -x src-tauri/tools/deno ]]; then src-tauri/tools/deno --version; else src-tauri/tools/deno.exe --version; fi
-      - name: Install frontend dependencies
-        run: npm install
-      - name: Generate app icons
-        run: npm run tauri icon app-icon.svg
-      - name: Build Windows EXE installer
-        run: npm run tauri build -- --bundles nsis
-      - name: Upload Windows EXE
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-exe
-          path: src-tauri/target/release/bundle/nsis/*.exe
-          if-no-files-found: error
-          retention-days: 14
-
+jobs:
   android:
     name: Android APK
     runs-on: ubuntu-22.04
@@ -183,10 +127,17 @@ jobs:
             --disable-pip-version-check \
             --only-binary=:all: --no-deps \
             --dest "$wheel_dir" "pycparser==2.23"
+          # Refresh the AAR's frozen yt-dlp copy with a current pure-Python package.
+          python -m pip download \
+            --disable-pip-version-check \
+            --only-binary=:all: --no-deps \
+            --dest "$wheel_dir" "yt-dlp==2026.11.23" "yt-dlp-ejs==0.8.0"
           ls -lh "$wheel_dir"
           test "$(find "$wheel_dir" -maxdepth 1 -name 'curl_cffi-0.16.3*android_24_arm64_v8a.whl' | wc -l)" -eq 1
           test "$(find "$wheel_dir" -maxdepth 1 -name 'cffi-2.1.1*android_24_arm64_v8a.whl' | wc -l)" -eq 1
           test "$(find "$wheel_dir" -maxdepth 1 -name 'pycparser-*.whl' | wc -l)" -eq 1
+          test "$(find "$wheel_dir" -maxdepth 1 -name 'yt_dlp-2026.11.23-py3-none-any.whl' | wc -l)" -eq 1
+          test "$(find "$wheel_dir" -maxdepth 1 -name 'yt_dlp_ejs-0.8.0-py3-none-any.whl' | wc -l)" -eq 1
       - name: Generate app icons
         run: npm run tauri icon app-icon.svg
       - name: Build ARM64 APK
