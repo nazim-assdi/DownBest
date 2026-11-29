@@ -20,7 +20,7 @@ type Download = {
   media_activity: string | null;
 };
 type MediaEntry = { id: string; title: string; url: string; thumbnail: string | null; duration: number | null; playlistIndex: number | null };
-type MediaAnalysis = { title: string; url: string; extractor: string; uploader: string | null; thumbnail: string | null; duration: number | null; isPlaylist: boolean; entryCount: number; entries: MediaEntry[] };
+type MediaAnalysis = { title: string; url: string; extractor: string; uploader: string | null; thumbnail: string | null; duration: number | null; isPlaylist: boolean; entryCount: number; entries: MediaEntry[]; formats?: MediaFormat[] };
 type MediaFormat = { formatId: string; ext: string; resolution: string; width: number | null; height: number | null; fps: number | null; filesize: number | null; formatNote: string | null; vcodec: string; acodec: string; isVideo: boolean; isAudio: boolean };
 
 const root = document.querySelector<HTMLDivElement>("#app")!;
@@ -550,11 +550,18 @@ async function autoProcessPastedLinks() {
           if (!result.entries.length) throw new Error("No downloadable media items were found.");
           analyses.push(result);
           succeeded.add(key);
-          try {
-            const foundFormats = await invoke<MediaFormat[]>("get_media_formats", { url: result.entries[0].url });
-            formats.push(...foundFormats);
-          } catch {
-            // Auto remains available when a source does not publish a separate format list.
+          if (result.formats?.length) {
+            formats.push(...result.formats);
+          } else if (result.entries[0]?.url) {
+            // Playlists are extracted flat and do not include per-video formats.
+            // Fetch formats only as a fallback; single-video YouTube results already
+            // carry the format list in the metadata response.
+            try {
+              const foundFormats = await invoke<MediaFormat[]>("get_media_formats", { url: result.entries[0].url });
+              formats.push(...foundFormats);
+            } catch {
+              // Auto remains available when a source does not publish a separate format list.
+            }
           }
           continue;
         } catch (problem) {
