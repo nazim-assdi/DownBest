@@ -343,7 +343,7 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
                     throw IllegalStateException("Could not prepare the updated Android media extractor.")
                 }
                 val versionMarker = File(latestPackages, ".downbest-yt-dlp-version")
-                val expectedVersion = "2026.11.23|\${latestEjsWheel ?: "remote-ejs"}"
+                val expectedVersion = "2026.11.23|${latestEjsWheel ?: "remote-ejs"}"
                 if (!versionMarker.isFile || versionMarker.readText() != expectedVersion) {
                     latestPackages.listFiles()?.forEach { it.deleteRecursively() }
                     extractWheelAsset(latestYtDlpWheel, latestPackages)
