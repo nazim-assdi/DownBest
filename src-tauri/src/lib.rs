@@ -420,16 +420,14 @@ fn view_of(record: &DownloadRecord) -> DownloadView {
     let calculated = record.total.filter(|n| *n > 0)
         .map(|n| (downloaded as f64 / n as f64 * 100.0).clamp(0.0, 100.0)).unwrap_or(0.0);
     let progress = record.progress_override.unwrap_or(calculated);
-    let elapsed = record.started.elapsed().as_secs_f64().max(0.5);
-    let average_speed = (downloaded as f64 / elapsed) as u64;
     DownloadView {
         id: record.id.clone(), url: record.url.clone(), file_name: record.file_name.clone(),
         kind: record.kind.clone(), status: record.status.clone(), destination: record.destination.clone(),
         file_path: record.file_path.clone(), downloaded_bytes: downloaded, total_bytes: record.total,
-        // Use yt-dlp's live sample when available. If a source omits its speed
-        // callback, still expose a useful transfer average instead of showing 0.
+        // Show the live callback sample only. Lifetime averages can incorrectly
+        // make a stalled YouTube transfer look as though it is still downloading.
         speed_bytes_sec: if matches!(record.status.as_str(), "Downloading" | "Extracting media") {
-            if record.speed_bytes_sec > 0 { record.speed_bytes_sec } else { average_speed }
+            record.speed_bytes_sec
         } else { 0 },
         progress, error: record.error.clone(),
         media_title: record.media_title.clone(),
