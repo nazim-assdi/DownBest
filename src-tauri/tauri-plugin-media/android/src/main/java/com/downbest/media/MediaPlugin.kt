@@ -315,11 +315,41 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
             val runnerFile = File(root, "downbest_ytdlp_runner.py")
             val runnerVersion = File(root, ".runner-version")
             if (!runnerFile.isFile || !runnerVersion.isFile ||
-                runnerVersion.readText() != "4") {
+                runnerVersion.readText() != "5") {
                 activity.assets.open("downbest_ytdlp_runner.py").buffered().use { input ->
                     runnerFile.outputStream().buffered().use { output -> input.copyTo(output, 64 * 1024) }
                 }
-                runnerVersion.writeText("4")
+                runnerVersion.writeText("5")
+            }
+
+            val wheelNames = try {
+                activity.assets.list("python-wheels")?.toList().orEmpty()
+            } catch (_: Exception) {
+                emptyList()
+            }
+
+            // The AAR freezes yt-dlp at its release date. Prefer the current
+            // pure-Python wheel bundled by CI so Android analysis uses the same
+            // maintained extractor version as desktop builds.
+            val latestYtDlpWheel = wheelNames.firstOrNull {
+                it.startsWith("yt_dlp-2026.11.23-") && it.endsWith(".whl")
+            }
+            val latestEjsWheel = wheelNames.firstOrNull {
+                it.startsWith("yt_dlp_ejs-0.8.0-") && it.endsWith(".whl")
+            }
+            val latestPackages = File(root, "yt-dlp-current")
+            if (latestYtDlpWheel != null) {
+                if (!latestPackages.exists() && !latestPackages.mkdirs()) {
+                    throw IllegalStateException("Could not prepare the updated Android media extractor.")
+                }
+                val versionMarker = File(latestPackages, ".downbest-yt-dlp-version")
+                val expectedVersion = "2026.11.23|\${latestEjsWheel ?: "remote-ejs"}"
+                if (!versionMarker.isFile || versionMarker.readText() != expectedVersion) {
+                    latestPackages.listFiles()?.forEach { it.deleteRecursively() }
+                    extractWheelAsset(latestYtDlpWheel, latestPackages)
+                    latestEjsWheel?.let { extractWheelAsset(it, latestPackages) }
+                    versionMarker.writeText(expectedVersion)
+                }
             }
 
             // Python 3.13 Android wheels are ABI-specific. If the wheel assets are
@@ -330,15 +360,10 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
             }
             if (abi != null) {
                 val platform = if (abi == "arm64-v8a") "android_24_arm64_v8a" else "android_24_x86_64"
-                val wheelNames = try {
-                    activity.assets.list("python-wheels")?.toList().orEmpty()
-                } catch (_: Exception) {
-                    emptyList()
-                }
                 val selectedWheels = wheelNames.filter { name ->
-                    (name.startsWith("curl_cffi-0.16.3") ||
-                        name.startsWith("cffi-2.1.1")) && name.endsWith("$platform.whl") ||
-                        name.startsWith("pycparser-") && name.endsWith(".whl")
+                    ((name.startsWith("curl_cffi-0.16.3") ||
+                        name.startsWith("cffi-2.1.1")) && name.endsWith("$platform.whl")) ||
+                        (name.startsWith("pycparser-") && name.endsWith(".whl"))
                 }
                 val marker = File(sitePackages, ".downbest-curl-cffi-0.16.3-$abi")
                 val expected = if (selectedWheels.any { it.startsWith("curl_cffi-") } &&
@@ -361,6 +386,9 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
             val sys = getModule.invoke(python, "sys")
             val pythonPath = getAttribute.invoke(sys, "path")
             callAttribute.invoke(pythonPath, "insert", arrayOf<Any>(0, sitePackages.absolutePath))
+            if (latestYtDlpWheel != null && latestPackages.isDirectory) {
+                callAttribute.invoke(pythonPath, "insert", arrayOf<Any>(0, latestPackages.absolutePath))
+            }
             callAttribute.invoke(pythonPath, "insert", arrayOf<Any>(0, root.absolutePath))
             // Import once now so missing runtime or Python module errors surface
             // during Inspect/Download instead of becoming a silent empty response.
