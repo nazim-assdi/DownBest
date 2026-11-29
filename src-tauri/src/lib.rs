@@ -3627,7 +3627,7 @@ pub fn run() {
         .manage(DownloadManager::default())
         .setup(|app| {
             if let Ok(directory) = app.path().app_data_dir() {
-                    let manager = app.state::<DownloadManager>().inner().clone();
+                let manager = app.state::<DownloadManager>().inner().clone();
                 let interrupted = manager.restore_queue(directory.join("queue.json"));
                 if !interrupted.is_empty() {
                     let handle = app.handle().clone();
