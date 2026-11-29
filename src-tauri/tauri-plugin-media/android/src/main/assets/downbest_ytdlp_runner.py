@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import os
+import sys
+import traceback
 from typing import Any
 
 from yt_dlp import YoutubeDL
@@ -79,9 +81,16 @@ def _base_options(cookie_file: str = "", quickjs_path: str = "",
 def get_capabilities() -> str:
     try:
         import yt_dlp
-        yt_dlp_version = getattr(yt_dlp, "__version__", "unknown")
+        try:
+            # New yt-dlp releases keep the version in yt_dlp.version, not
+            # on the package root as older releases did.
+            from yt_dlp.version import __version__ as yt_dlp_version
+        except Exception:
+            yt_dlp_version = getattr(yt_dlp, "__version__", "unknown")
+        yt_dlp_module = getattr(yt_dlp, "__file__", "unknown")
     except Exception as error:
         yt_dlp_version = f"unavailable: {error}"
+        yt_dlp_module = "unavailable"
     try:
         import curl_cffi
         curl_version = getattr(curl_cffi, "__version__", "available")
@@ -89,7 +98,9 @@ def get_capabilities() -> str:
         curl_version = f"unavailable: {error}"
     return json.dumps({
         "yt_dlp_version": yt_dlp_version,
+        "yt_dlp_module": yt_dlp_module,
         "curl_cffi": curl_version,
+        "python": sys.version.split()[0],
     }, ensure_ascii=False)
 
 
@@ -102,15 +113,31 @@ def inspect(url: str, flat_playlist: bool = True,
     else:
         options["noplaylist"] = True
 
-    with YoutubeDL(options) as downloader:
-        info = downloader.extract_info(url, download=False)
-        if info is None:
-            raise RuntimeError("The media extractor returned no information.")
-        return json.dumps(
-            downloader.sanitize_info(info),
-            ensure_ascii=False,
-            separators=(",", ":"),
-        )
+    try:
+        with YoutubeDL(options) as downloader:
+            info = downloader.extract_info(url, download=False)
+            if info is None:
+                raise RuntimeError("The media extractor returned no information.")
+            return json.dumps(
+                downloader.sanitize_info(info),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+    except Exception as error:
+        # Keep the original exception class and Python traceback. This is
+        # especially useful on Android where Java reflection otherwise reduces
+        # some yt-dlp failures to a bare "AssertionError".
+        try:
+            diagnostics = json.loads(get_capabilities())
+        except Exception:
+            diagnostics = {}
+        version = diagnostics.get("yt_dlp_version", "unknown")
+        module_path = diagnostics.get("yt_dlp_module", "unknown")
+        stack = traceback.format_exc(limit=14)
+        raise RuntimeError(
+            f"yt-dlp {version} ({module_path}) inspect failed with "
+            f"{type(error).__name__}: {error}\\n{stack}"
+        ) from error
 
 
 def download(url: str, output_template: str, format_selector: str,
