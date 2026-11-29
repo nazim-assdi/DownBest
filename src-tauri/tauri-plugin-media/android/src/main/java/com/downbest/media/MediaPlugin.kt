@@ -315,11 +315,11 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
             val runnerFile = File(root, "downbest_ytdlp_runner.py")
             val runnerVersion = File(root, ".runner-version")
             if (!runnerFile.isFile || !runnerVersion.isFile ||
-                runnerVersion.readText() != "6") {
+                runnerVersion.readText() != "7") {
                 activity.assets.open("downbest_ytdlp_runner.py").buffered().use { input ->
                     runnerFile.outputStream().buffered().use { output -> input.copyTo(output, 64 * 1024) }
                 }
-                runnerVersion.writeText("6")
+                runnerVersion.writeText("7")
             }
 
             val wheelNames = try {
@@ -444,14 +444,23 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
                 result.put("exitCode", 0)
                 invoke.resolve(result)
             } catch (error: Exception) {
-                // Reflection wraps Python exceptions in one or more Java exceptions.
-                // Unwrap to the real yt-dlp/Chaquopy cause so the UI can explain failures.
-                var root = error as Throwable
+                // Keep the most informative Python exception text. The deepest cause can
+                // be a bare AssertionError and would otherwise hide yt-dlp's traceback.
+                var current = error as Throwable
                 val visited = HashSet<Throwable>()
-                while (root.cause != null && root.cause !== root && visited.add(root)) {
-                    root = root.cause!!
+                val messages = mutableListOf<String>()
+                while (current !== null && visited.add(current)) {
+                    val message = current.message?.trim().orEmpty()
+                    if (message.isNotBlank()) {
+                        val formatted = "${current.javaClass.simpleName}: $message"
+                        if (!messages.contains(formatted)) messages.add(formatted)
+                    }
+                    current = current.cause
                 }
-                val message = root.message?.takeIf { it.isNotBlank() } ?: root.toString()
+                val message = messages.firstOrNull {
+                    it.contains("inspect failed", ignoreCase = true) ||
+                        it.contains("Traceback", ignoreCase = true)
+                } ?: messages.firstOrNull() ?: error.toString()
                 val runtimeInfo = if (pythonRunnerReady) {
                     try { pythonRunnerCall("get_capabilities") } catch (_: Exception) { "" }
                 } else ""
