@@ -478,7 +478,7 @@ jobs:
           retention-days: 14
 
   macos:
-    name: macOS \${{ matrix.arch }}
+    name: macOS ${{ matrix.arch }}
     strategy:
       fail-fast: false
       matrix:
@@ -493,7 +493,7 @@ jobs:
             target: x86_64-apple-darwin
             deno_target: x86_64-apple-darwin
             artifact: macos-x64-dmg
-    runs-on: \${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
@@ -502,7 +502,7 @@ jobs:
           node-version: 22
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: \${{ matrix.target }}
+          targets: ${{ matrix.target }}
       - name: Prepare bundled macOS media tools
         shell: bash
         run: |
@@ -538,7 +538,7 @@ jobs:
 
           deno_zip="$RUNNER_TEMP/deno-macos.zip"
           curl -fL --retry 5 --retry-all-errors \
-            "https://github.com/denoland/deno/releases/download/v2.9.8/deno-\${{ matrix.deno_target }}.zip" \
+            "https://github.com/denoland/deno/releases/download/v2.9.8/deno-${{ matrix.deno_target }}.zip" \
             -o "$deno_zip"
           mkdir -p "$RUNNER_TEMP/deno-macos"
           unzip -q "$deno_zip" -d "$RUNNER_TEMP/deno-macos"
@@ -567,12 +567,12 @@ jobs:
           npm run build
           npm run tauri icon app-icon.svg
       - name: Build macOS DMG
-        run: npm run tauri build -- --target \${{ matrix.target }} --bundles dmg
+        run: npm run tauri build -- --target ${{ matrix.target }} --bundles dmg
       - name: Validate macOS DMG
         shell: bash
         run: |
           set -euo pipefail
-          dmg_dir="src-tauri/target/\${{ matrix.target }}/release/bundle/dmg"
+          dmg_dir="src-tauri/target/${{ matrix.target }}/release/bundle/dmg"
           dmg="$(find "$dmg_dir" -maxdepth 1 -type f -name '*.dmg' -print -quit)"
           test -n "$dmg" && test -s "$dmg"
           size="$(stat -f '%z' "$dmg")"
@@ -582,8 +582,8 @@ jobs:
       - name: Upload macOS DMG
         uses: actions/upload-artifact@v4
         with:
-          name: \${{ matrix.artifact }}
-          path: src-tauri/target/\${{ matrix.target }}/release/bundle/dmg/*.dmg
+          name: ${{ matrix.artifact }}
+          path: src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
           if-no-files-found: error
           retention-days: 14
 
@@ -630,7 +630,7 @@ jobs:
 
   ios:
     name: Signed iOS IPA (Apple signing required)
-    if: \${{ vars.ENABLE_SIGNED_IOS_BUILD == 'true' }}
+    if: ${{ vars.ENABLE_SIGNED_IOS_BUILD == 'true' }}
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -649,10 +649,10 @@ jobs:
         run: npm run tauri icon app-icon.svg
       - name: Build signed iOS IPA
         env:
-          APPLE_DEVELOPMENT_TEAM: \${{ secrets.APPLE_DEVELOPMENT_TEAM }}
-          IOS_CERTIFICATE: \${{ secrets.IOS_CERTIFICATE }}
-          IOS_CERTIFICATE_PASSWORD: \${{ secrets.IOS_CERTIFICATE_PASSWORD }}
-          IOS_MOBILE_PROVISION: \${{ secrets.IOS_MOBILE_PROVISION }}
+          APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
+          IOS_CERTIFICATE: ${{ secrets.IOS_CERTIFICATE }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_MOBILE_PROVISION: ${{ secrets.IOS_MOBILE_PROVISION }}
         run: npm run tauri ios build -- --export-method app-store-connect
       - name: Validate signed iOS IPA
         shell: bash
