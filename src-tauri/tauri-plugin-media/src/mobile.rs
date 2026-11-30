@@ -4,7 +4,7 @@ use tauri::{
     plugin::{PluginApi, PluginHandle},
 };
 
-use crate::{MediaCancelRequest, MediaCancelResult, MediaDownloadRequest, MediaDownloadResult, MediaInspectRequest, MediaInspectResult, MediaOpenRequest, MediaOpenResult, MediaPublishRequest, MediaPublishResult};
+use crate::{MediaCancelRequest, MediaCancelResult, MediaCookiesReadRequest, MediaCookiesReadResult, MediaDownloadRequest, MediaDownloadResult, MediaInspectRequest, MediaInspectResult, MediaOpenRequest, MediaOpenResult, MediaPublishRequest, MediaPublishResult};
 
 #[cfg(target_os = "android")]
 const PLUGIN_IDENTIFIER: &str = "com.downbest.media";
@@ -33,6 +33,11 @@ impl<R: Runtime> Media<R> {
     #[cfg(target_os = "android")]
     pub fn inspect(&self, payload: MediaInspectRequest) -> crate::Result<MediaInspectResult> {
         self.0.run_mobile_plugin("inspect", payload).map_err(Into::into)
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn read_cookies(&self, payload: MediaCookiesReadRequest) -> crate::Result<MediaCookiesReadResult> {
+        self.0.run_mobile_plugin("readCookies", payload).map_err(Into::into)
     }
 
     #[cfg(target_os = "android")]

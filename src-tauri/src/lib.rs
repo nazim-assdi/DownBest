@@ -23,7 +23,7 @@ use std::hash::{Hash, Hasher};
 #[cfg(any(target_os = "android", target_os = "ios"))]
 use tauri_plugin_media::{MediaDownloadRequest, MediaExt, MediaProgress};
 #[cfg(target_os = "android")]
-use tauri_plugin_media::{MediaCancelRequest, MediaInspectRequest, MediaOpenRequest, MediaPublishRequest};
+use tauri_plugin_media::{MediaCancelRequest, MediaCookiesReadRequest, MediaInspectRequest, MediaOpenRequest, MediaPublishRequest};
 
 #[derive(Clone)]
 struct DownloadManager {
@@ -252,9 +252,10 @@ fn persist_records(manager: &DownloadManager) {
     }
 }
 
-fn write_job_cookies(app: &AppHandle, id: &str, contents: Option<String>) -> Result<Option<String>, String> {
-    let Some(contents) = contents else { return Ok(None); };
-    if contents.trim().is_empty() { return Ok(None); }
+fn validate_cookie_contents(contents: &str) -> Result<(), String> {
+    if contents.trim().is_empty() {
+        return Err("The cookies.txt file is empty.".into());
+    }
     if contents.len() > 4 * 1024 * 1024 {
         return Err("The cookies.txt file is too large (maximum 4 MiB).".into());
     }
@@ -265,6 +266,13 @@ fn write_job_cookies(app: &AppHandle, id: &str, contents: Option<String>) -> Res
     if !has_cookie_rows {
         return Err("Invalid cookies.txt file. Export cookies in Netscape format and try again.".into());
     }
+    Ok(())
+}
+
+fn write_job_cookies(app: &AppHandle, id: &str, contents: Option<String>) -> Result<Option<String>, String> {
+    let Some(contents) = contents else { return Ok(None); };
+    if contents.trim().is_empty() { return Ok(None); }
+    validate_cookie_contents(&contents)?;
     let directory = app.path().app_data_dir()
         .map_err(|error| format!("Could not locate the private app data folder: {error}"))?
         .join("cookies");
@@ -280,6 +288,41 @@ fn write_job_cookies(app: &AppHandle, id: &str, contents: Option<String>) -> Res
             .map_err(|error| format!("Could not protect the imported cookies file: {error}"))?;
     }
     Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+#[tauri::command]
+async fn read_cookies_file(app: AppHandle, path: String) -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    {
+        let result = app.media()
+            .read_cookies(MediaCookiesReadRequest { content_uri: path })
+            .map_err(|error| format!("Could not read the selected cookies file: {error}"))?;
+        validate_cookie_contents(&result.contents)?;
+        return Ok(result.contents);
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        let selected_path = if path.starts_with("file://") {
+            Url::parse(&path).ok()
+                .and_then(|url| url.to_file_path().ok())
+                .unwrap_or_else(|| PathBuf::from(&path))
+        } else {
+            PathBuf::from(&path)
+        };
+        let metadata = std::fs::metadata(&selected_path)
+            .map_err(|error| format!("Could not access the selected cookies file: {error}"))?;
+        if !metadata.is_file() {
+            return Err("Select a cookies.txt file, not a folder.".into());
+        }
+        if metadata.len() > 4 * 1024 * 1024 {
+            return Err("The cookies.txt file is too large (maximum 4 MiB).".into());
+        }
+        let contents = std::fs::read_to_string(&selected_path)
+            .map_err(|error| format!("Could not read the selected cookies file: {error}"))?;
+        validate_cookie_contents(&contents)?;
+        Ok(contents)
+    }
 }
 
 fn cleanup_job_cookies(manager: &DownloadManager, id: &str) {
@@ -1013,27 +1056,43 @@ fn parse_media_formats(raw: &str) -> Result<Vec<MediaFormat>, String> {
 }
 
 #[tauri::command]
-async fn analyze_media(app: AppHandle, url: String) -> Result<MediaAnalysis, String> {
+async fn analyze_media(app: AppHandle, url: String, cookies: Option<String>) -> Result<MediaAnalysis, String> {
     if url.len() > 8192 { return Err("The media URL is too long.".into()); }
     let parsed = Url::parse(&url).map_err(|_| "Enter a valid http:// or https:// media link.".to_string())?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err("Only HTTP and HTTPS media links are supported.".into());
     }
     let cancel = CancellationToken::new();
-    let output = inspect_media_json(&app, &url, true, &cancel).await?;
+    let output = inspect_media_json_with_cookies(&app, &url, true, &cancel, cookies).await?;
     parse_media_analysis(&output, &url)
 }
 
 #[tauri::command]
-async fn get_media_formats(app: AppHandle, url: String) -> Result<Vec<MediaFormat>, String> {
+async fn get_media_formats(app: AppHandle, url: String, cookies: Option<String>) -> Result<Vec<MediaFormat>, String> {
     if url.len() > 8192 { return Err("The media URL is too long.".into()); }
     let parsed = Url::parse(&url).map_err(|_| "Enter a valid http:// or https:// media link.".to_string())?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err("Only HTTP and HTTPS media links are supported.".into());
     }
     let cancel = CancellationToken::new();
-    let output = inspect_media_json(&app, &url, false, &cancel).await?;
+    let output = inspect_media_json_with_cookies(&app, &url, false, &cancel, cookies).await?;
     parse_media_formats(&output)
+}
+
+async fn inspect_media_json_with_cookies(
+    app: &AppHandle,
+    url: &str,
+    flat_playlist: bool,
+    cancel: &CancellationToken,
+    cookies: Option<String>,
+) -> Result<String, String> {
+    let cookie_id = format!("inspect-{}", Uuid::new_v4());
+    let cookie_file = write_job_cookies(app, &cookie_id, cookies)?;
+    let result = inspect_media_json(app, url, flat_playlist, cancel, cookie_file.as_deref()).await;
+    if let Some(path) = cookie_file {
+        let _ = std::fs::remove_file(path);
+    }
+    result
 }
 
 async fn inspect_media_json(
@@ -1041,16 +1100,20 @@ async fn inspect_media_json(
     url: &str,
     flat_playlist: bool,
     cancel: &CancellationToken,
+    cookies_file: Option<&str>,
 ) -> Result<String, String> {
     #[cfg(target_os = "android")]
     {
         let handle = app.clone();
-        let request = MediaInspectRequest { url: url.to_owned(), flat_playlist };
+        let request = MediaInspectRequest { url: url.to_owned(), flat_playlist, cookies_file: cookies_file.map(str::to_string) };
         let result = tokio::task::spawn_blocking(move || handle.media().inspect(request))
             .await.map_err(|error| format!("Android media inspection worker failed: {error}"))?
             .map_err(|error| format!("Android media inspection failed: {error}"))?;
         if result.exit_code != 0 {
             let detail = result.error_output.trim();
+            if detail.to_ascii_lowercase().contains("sign in to confirm") || detail.to_ascii_lowercase().contains("not a bot") {
+                return Err("YouTube requires a signed-in browser session for this video. Use Import YouTube cookies to select a fresh Netscape-format cookies.txt file exported from your own browser, then retry.".into());
+            }
             return Err(if detail.is_empty() {
                 format!("The media extractor exited with code {}.", result.exit_code)
             } else { format!("Media extractor: {}", detail.chars().rev().take(700).collect::<String>().chars().rev().collect::<String>()) });
@@ -1059,7 +1122,7 @@ async fn inspect_media_json(
     }
     #[cfg(target_os = "ios")]
     {
-        let _ = (app, url, flat_playlist, cancel);
+        let _ = (app, url, flat_playlist, cancel, cookies_file);
         return Err("YouTube/Facebook media analysis is not available in the iOS build. Use the desktop or Android build for media links.".into());
     }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -1074,7 +1137,10 @@ async fn inspect_media_json(
         command.arg("--impersonate").arg("chrome")
             .arg("--dump-single-json").arg("--skip-download")
             .arg("--no-warnings").arg("--no-progress").arg("--no-colors")
-            .arg("--no-call-home").arg("--retries").arg("2").arg("--socket-timeout").arg("20");
+            .arg("--retries").arg("2").arg("--socket-timeout").arg("20");
+        if let Some(cookie_path) = cookies_file {
+            command.arg("--cookies").arg(cookie_path);
+        }
         if flat_playlist {
             command.arg("--flat-playlist");
         } else {
@@ -1132,6 +1198,9 @@ async fn inspect_media_json(
         }
         let mut detail = String::from_utf8_lossy(&stderr).trim().to_owned();
         if detail.is_empty() { detail = output; }
+        if detail.to_ascii_lowercase().contains("sign in to confirm") || detail.to_ascii_lowercase().contains("not a bot") {
+            return Err("YouTube requires a signed-in browser session for this video. Use Import YouTube cookies to select a fresh Netscape-format cookies.txt file exported from your own browser, then retry.".into());
+        }
         if detail.to_ascii_lowercase().contains("javascript runtime") || detail.to_ascii_lowercase().contains("ejs") {
             return Err("YouTube needs the JavaScript challenge runtime. Update DownBest to a build that includes the media-runtime package, then Analyze again.".into());
         }
@@ -3714,7 +3783,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             start_download, resume_download, get_downloads, pause_download, cancel_download, clear_finished,
             check_engines, supports_folder_picker, default_save_location, reveal_download, open_download,
-            analyze_media, get_media_formats
+            read_cookies_file, analyze_media, get_media_formats
         ])
         .run(tauri::generate_context!())
         .expect("error while running DownBest");

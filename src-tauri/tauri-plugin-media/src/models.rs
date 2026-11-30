@@ -80,6 +80,19 @@ pub struct MediaOpenResult {
 pub struct MediaInspectRequest {
     pub url: String,
     pub flat_playlist: bool,
+    pub cookies_file: Option<String>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaCookiesReadRequest {
+    pub content_uri: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaCookiesReadResult {
+    pub contents: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

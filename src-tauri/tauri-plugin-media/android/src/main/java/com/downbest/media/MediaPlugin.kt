@@ -22,6 +22,7 @@ import com.arthenica.ffmpegkit.FFmpegKit
 import com.arthenica.ffmpegkit.ReturnCode
 import java.io.File
 import java.io.FileOutputStream
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Future
 import java.util.concurrent.Executors
@@ -59,6 +60,12 @@ class OpenDownloadArgs {
 class InspectArgs {
     var url: String = ""
     var flatPlaylist: Boolean = true
+    var cookiesFile: String? = null
+}
+
+@InvokeArg
+class ReadCookiesArgs {
+    var contentUri: String = ""
 }
 
 @TauriPlugin
@@ -420,6 +427,40 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @Command
+    fun readCookies(invoke: Invoke) {
+        val args = invoke.parseArgs(ReadCookiesArgs::class.java)
+        Thread({
+            try {
+                val uri = Uri.parse(args.contentUri)
+                require(uri.scheme == "content" || uri.scheme == "file") {
+                    "The selected cookies file could not be opened by Android."
+                }
+                val input = activity.contentResolver.openInputStream(uri)
+                    ?: throw IllegalStateException("Android could not open the selected cookies file.")
+                val bytes = ByteArrayOutputStream()
+                input.use { stream ->
+                    val buffer = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val read = stream.read(buffer)
+                        if (read < 0) break
+                        total += read
+                        require(total <= 4 * 1024 * 1024) {
+                            "The cookies.txt file is too large (maximum 4 MiB)."
+                        }
+                        bytes.write(buffer, 0, read)
+                    }
+                }
+                val result = JSObject()
+                result.put("contents", bytes.toByteArray().toString(Charsets.UTF_8))
+                invoke.resolve(result)
+            } catch (error: Exception) {
+                invoke.reject(error.message ?: "Could not read the selected cookies file.")
+            }
+        }, "DownBest-read-cookies").start()
+    }
+
+    @Command
     fun inspect(invoke: Invoke) {
         val args = invoke.parseArgs(InspectArgs::class.java)
         Thread({
@@ -432,7 +473,7 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
                     "inspect",
                     args.url,
                     args.flatPlaylist,
-                    "",
+                    args.cookiesFile ?: "",
                     runtimePath
                 )
                 require(output.isNotBlank()) {
