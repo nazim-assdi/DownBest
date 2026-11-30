@@ -89,6 +89,7 @@ root.innerHTML = [
   '<aside class="sidebar">',
   '<div class="brand"><div class="brand-mark">D</div><div><b>DownBest</b></div></div>',
   '<button class="nav active" type="button"><span class="nav-icon">' + icons.download + '</span><span>Downloads</span><b id="active-count">0</b></button>',
+  '<div class="sidebar-profile" aria-label="Nice, Developed by NTech"><img class="sidebar-profile-photo" src="/ntech-profile.jpg" alt="Nice"><div class="sidebar-profile-copy"><b>Nice</b><small>Developed by NTech</small></div></div>',
   '</aside>',
   '<main class="main">',
   '<header><h1>Downloads</h1><div class="right-head"><button id="appearance" class="appearance-button" type="button" title="Appearance" aria-expanded="false">' + icons.settings + '<span>Appearance</span></button><button id="refresh" class="refresh-button" title="Refresh">' + icons.refresh + '</button></div></header>',
@@ -103,7 +104,7 @@ root.innerHTML = [
   '<section class="queue"><div class="queue-head"><h2>Queue <i id="queue-count">0</i></h2><button id="clear" class="clear-button" type="button">Clear finished</button></div>',
   '<div class="queue-toolbar"><div class="filter-tabs"><button type="button" class="filter active" data-filter="all">All <span id="count-all">0</span></button><button type="button" class="filter" data-filter="active">Active <span id="count-active">0</span></button><button type="button" class="filter" data-filter="completed">Completed <span id="count-completed">0</span></button><button type="button" class="filter" data-filter="failed">Failed <span id="count-failed">0</span></button></div><div class="searchbox">' + icons.search + '<input id="download-search" type="search" placeholder="Search downloads"></div></div>',
   '<div id="download-list" class="download-list"></div></section>',
-  '<footer class="app-footer">NTech</footer></main></div><div id="toast" class="toast"></div>'
+  '</main></div><div id="toast" class="toast"></div>'
 ].join("");
 
 function mediaSourceLabel(raw: string): string {
