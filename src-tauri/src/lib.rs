@@ -298,7 +298,7 @@ async fn read_cookies_file(app: AppHandle, path: String) -> Result<String, Strin
             .read_cookies(MediaCookiesReadRequest { content_uri: path })
             .map_err(|error| format!("Could not read the selected cookies file: {error}"))?;
         validate_cookie_contents(&result.contents)?;
-        return Ok(result.contents);
+        Ok(result.contents)
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -2985,6 +2985,14 @@ mod lite_mode_tests {
     use std::{io::{Read, Write}, net::TcpListener, path::PathBuf, sync::{atomic::{AtomicBool, AtomicU64, Ordering}, Arc}, time::Instant};
     use tokio_util::sync::CancellationToken;
     use uuid::Uuid;
+
+    #[test]
+    fn accepts_netscape_cookie_rows_and_rejects_invalid_cookie_text() {
+        let valid = "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSAPISID\tvalue\n";
+        assert!(super::validate_cookie_contents(valid).is_ok());
+        assert!(super::validate_cookie_contents("not a cookies export").is_err());
+        assert!(super::validate_cookie_contents("").is_err());
+    }
 
     #[test]
     fn transient_network_errors_are_retried_but_permanent_media_errors_are_not() {

@@ -858,11 +858,11 @@ document.querySelector<HTMLButtonElement>("#import-youtube-cookies")!.addEventLi
     if (typeof selected !== "string" || !selected) return;
     youtubeCookies = await invoke<string>("read_cookies_file", { path: selected });
     document.querySelector<HTMLElement>("#cookie-status")!.textContent =
-      "YouTube cookies imported · kept only for this app session";
+      "Imported locally · private to active jobs until completion";
     document.querySelector<HTMLButtonElement>("#clear-youtube-cookies")!.hidden = false;
     // Failed URLs remain in the input. Re-arm them so importing cookies retries analysis.
     const input = document.querySelector<HTMLTextAreaElement>("#urls")!;
-    input.value.split(/\\r?\\n/).map(line => line.trim()).filter(Boolean)
+    input.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
       .forEach(link => autoAttempted.delete(normalizedLink(link)));
     toast("YouTube cookies imported. Retrying pending media links.");
     scheduleAutoProcess(120);
@@ -877,7 +877,7 @@ document.querySelector<HTMLButtonElement>("#clear-youtube-cookies")!.addEventLis
   document.querySelector<HTMLElement>("#cookie-status")!.textContent =
     "Optional · needed only when YouTube asks for sign-in";
   document.querySelector<HTMLButtonElement>("#clear-youtube-cookies")!.hidden = true;
-  toast("Imported YouTube cookies cleared from this session.");
+  toast("Cookies cleared for new tasks. Active downloads keep their private copy until they finish.");
 });
 
 document.querySelector("#close-media-library")!.addEventListener("click", () => {
