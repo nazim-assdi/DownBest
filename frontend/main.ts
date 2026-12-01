@@ -774,7 +774,10 @@ function renderMediaLibrary() {
     const thumbnail = mediaImage(entry.thumbnail);
     const indexLabel = entry.playlistIndex ?? index + 1;
     const existing = findExistingMediaDownload(entry);
-    const checked = index === 0 && !existing ? " checked" : "";
+    // A playlist represents an explicit multi-item source. Select every
+    // not-yet-queued entry by default so "Download selected" starts the full
+    // playlist instead of silently downloading only its first video.
+    const checked = (mediaAnalysis.isPlaylist || index === 0) && !existing ? " checked" : "";
     const disabled = existing ? " disabled" : "";
     const status = existing ? (existing.status === "Downloading" ? "Downloading" :
       existing.status === "Extracting media" ? (existing.media_activity || "Preparing") :
