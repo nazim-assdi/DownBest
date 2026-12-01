@@ -862,12 +862,20 @@ document.querySelector<HTMLButtonElement>("#import-site-cookies")!.addEventListe
   button.disabled = true;
   try {
     const selected = await openDialog({
-      multiple: false,
+      multiple: true,
       directory: false,
       filters: [{ name: "Netscape cookies", extensions: ["txt"] }]
     });
-    if (typeof selected !== "string" || !selected) return;
-    siteCookies = await invoke<string>("read_cookies_file", { path: selected });
+    const selectedPaths = Array.isArray(selected)
+      ? selected
+      : typeof selected === "string" && selected ? [selected] : [];
+    if (!selectedPaths.length) return;
+    const importedCookieFiles = await Promise.all(
+      selectedPaths.map(path => invoke<string>("read_cookies_file", { path }))
+    );
+    // One merged Netscape cookie jar can contain Reddit, Facebook and YouTube
+    // sessions together, so importing another site does not discard earlier cookies.
+    siteCookies = importedCookieFiles.map(contents => contents.trim()).filter(Boolean).join("\n") + "\n";
     document.querySelector<HTMLElement>("#cookie-status")!.textContent =
       "Imported locally · private to active jobs until completion";
     document.querySelector<HTMLButtonElement>("#clear-site-cookies")!.hidden = false;
@@ -875,7 +883,7 @@ document.querySelector<HTMLButtonElement>("#import-site-cookies")!.addEventListe
     const input = document.querySelector<HTMLTextAreaElement>("#urls")!;
     input.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
       .forEach(link => autoAttempted.delete(normalizedLink(link)));
-    toast("Site cookies imported. Retrying pending media links.");
+    toast(importedCookieFiles.length + " site cookie file(s) imported. Retrying pending media links.");
     scheduleAutoProcess(120);
   } catch (error) {
     toast(String(error), true);
