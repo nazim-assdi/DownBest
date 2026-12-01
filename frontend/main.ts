@@ -770,7 +770,7 @@ function renderMediaLibrary() {
   error.textContent = "";
   const list = document.querySelector<HTMLDivElement>("#media-entry-list")!;
   const resolutionOptions = mediaFormatOptions();
-  const isPlaylist = mediaAnalysis.isPlaylist;
+  const selectAllByDefault = mediaAnalysis.isPlaylist || mediaAnalysis.entries.length > 1;
   list.innerHTML = mediaAnalysis.entries.map((entry, index) => {
     const thumbnail = mediaImage(entry.thumbnail);
     const indexLabel = entry.playlistIndex ?? index + 1;
@@ -778,7 +778,7 @@ function renderMediaLibrary() {
     // A playlist represents an explicit multi-item source. Select every
     // not-yet-queued entry by default so "Download selected" starts the full
     // playlist instead of silently downloading only its first video.
-    const checked = (isPlaylist || index === 0) && !existing ? " checked" : "";
+    const checked = (selectAllByDefault || index === 0) && !existing ? " checked" : "";
     const disabled = existing ? " disabled" : "";
     const status = existing ? (existing.status === "Downloading" ? "Downloading" :
       existing.status === "Extracting media" ? (existing.media_activity || "Preparing") :
