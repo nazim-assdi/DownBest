@@ -799,7 +799,10 @@ function renderMediaLibrary() {
 }
 
 async function downloadSelectedMedia() {
-  if (!mediaAnalysis) return;
+  // Keep the selected playlist stable while batches are queued. A new URL can
+  // replace the visible media analysis while these async invoke calls are pending.
+  const analysis = mediaAnalysis;
+  if (!analysis) return;
   const indices = selectedMediaIndices();
   if (!indices.length) { toast("Select items first.", true); return; }
   const button = document.querySelector<HTMLButtonElement>("#download-selected-media")!;
@@ -811,7 +814,7 @@ async function downloadSelectedMedia() {
     for (let offset = 0; offset < indices.length; offset += 8) {
       const batch = indices.slice(offset, offset + 8);
       const results = await Promise.allSettled(batch.map(index => {
-        const entry = mediaAnalysis!.entries[index];
+        const entry = analysis.entries[index];
         const kind = document.querySelector<HTMLSelectElement>('[data-media-kind="' + index + '"]')?.value || "auto";
         const formatSelector = kind === "audio" ? "audio" :
           (document.querySelector<HTMLSelectElement>('[data-media-format="' + index + '"]')?.value || null);
@@ -822,7 +825,7 @@ async function downloadSelectedMedia() {
       }));
       results.forEach((result, resultIndex) => {
         if (result.status === "fulfilled") {
-          const entry = mediaAnalysis?.entries[batch[resultIndex]];
+          const entry = analysis.entries[batch[resultIndex]];
           if (entry) mediaDownloadIds.set(result.value.id, mediaIdentityKey(entry.url));
         }
       });
