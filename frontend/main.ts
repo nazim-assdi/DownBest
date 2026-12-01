@@ -35,7 +35,7 @@ let pollTimer: number | undefined;
 let mediaAnalysis: MediaAnalysis | null = null;
 let mediaFormats: MediaFormat[] = [];
 let mediaAnalyzing = false;
-let youtubeCookies: string | null = null;
+let siteCookies: string | null = null;
 let autoProcessTimer: number | undefined;
 let autoProcessing = false;
 const autoAttempted = new Set<string>();
@@ -95,7 +95,7 @@ root.innerHTML = [
   '<main class="main">',
   '<header><h1>Downloads</h1><div class="right-head"><button id="appearance" class="appearance-button" type="button" title="Appearance" aria-expanded="false">' + icons.settings + '<span>Appearance</span></button><button id="refresh" class="refresh-button" title="Refresh">' + icons.refresh + '</button></div></header>',
   '<section id="appearance-panel" class="appearance-panel" hidden aria-label="Appearance settings"><div class="appearance-heading"><div><h2>Appearance</h2></div><button id="close-appearance" class="close-appearance" type="button" aria-label="Close appearance settings">×</button></div><div class="theme-options"><button class="theme-option" type="button" data-theme-choice="eye" aria-pressed="true"><span class="theme-preview preview-eye"><i></i><b></b><em></em></span><span><b>Eye comfort</b></span><span class="theme-check">✓</span></button><button class="theme-option" type="button" data-theme-choice="dark" aria-pressed="false"><span class="theme-preview preview-dark"><i></i><b></b><em></em></span><span><b>Dark</b></span><span class="theme-check">✓</span></button><button class="theme-option" type="button" data-theme-choice="light" aria-pressed="false"><span class="theme-preview preview-light"><i></i><b></b><em></em></span><span><b>Light</b></span><span class="theme-check">✓</span></button></div><div class="comfort-controls"><label class="toggle-row"><span><b>Larger text</b></span><input id="large-text" type="checkbox"><i></i></label></div></section>',  '<section class="panel composer"><div class="section-top"><h2>Add links</h2></div>',
-  '<div id="download-form"><div class="url-label-row"><label for="urls">LINKS</label><span id="url-count">0</span></div><div class="urlbox"><span>' + icons.link + '</span><textarea id="urls" rows="3" placeholder="Paste links here, one per line…"></textarea></div><div class="auto-detect-hint" id="auto-status-wrap" hidden><i></i><span id="auto-status"></span></div><div class="cookie-tools"><button id="import-youtube-cookies" class="cookie-button" type="button">Import YouTube cookies</button><span id="cookie-status">Optional · needed only when YouTube asks for sign-in</span><button id="clear-youtube-cookies" class="cookie-clear" type="button" hidden>Clear</button></div>',
+  '<div id="download-form"><div class="url-label-row"><label for="urls">LINKS</label><span id="url-count">0</span></div><div class="urlbox"><span>' + icons.link + '</span><textarea id="urls" rows="3" placeholder="Paste links here, one per line…"></textarea></div><div class="auto-detect-hint" id="auto-status-wrap" hidden><i></i><span id="auto-status"></span></div><div class="cookie-tools"><button id="import-site-cookies" class="cookie-button" type="button">Import site cookies</button><span id="cookie-status">Optional · needed when a supported site requires sign-in</span><button id="clear-site-cookies" class="cookie-clear" type="button" hidden>Clear</button></div>',
   '<div class="fields">',
   '<div><label for="concurrency">SPEED</label><select id="concurrency"><option value="2">Low · 2 connections</option><option value="4">Balanced · 4 connections</option><option value="8">Fast · 8 connections</option><option value="16" selected>Max · 16 connections</option></select></div>',
   '<div class="destination"><label for="destination">SAVE TO</label><div class="destination-control"><span>' + icons.folder + '</span><input id="destination" type="text" placeholder="Downloads"><button id="choose-folder" type="button">Browse</button></div></div></div>',
@@ -113,6 +113,7 @@ function mediaSourceLabel(raw: string): string {
     const host = new URL(raw).hostname.toLowerCase().replace(/^www\./, "").replace(/^m\./, "");
     if (host === "youtube.com" || host.endsWith(".youtube.com") || host === "youtu.be") return "YOUTUBE VIDEO";
     if (host === "facebook.com" || host.endsWith(".facebook.com") || host === "fb.watch" || host.endsWith(".fb.watch")) return "FACEBOOK VIDEO";
+    if (host === "reddit.com" || host.endsWith(".reddit.com") || host === "redd.it" || host.endsWith(".redd.it") || host === "redditmedia.com" || host.endsWith(".redditmedia.com")) return "REDDIT VIDEO";
     if (["tiktok.com", "instagram.com", "vimeo.com", "dailymotion.com", "twitch.tv"].some(domain => host === domain || host.endsWith("." + domain))) return "MEDIA VIDEO";
   } catch { /* malformed URLs are rendered as ordinary files */ }
   return "";
@@ -464,7 +465,7 @@ async function startDirectDownload(url: string): Promise<void> {
     kind: "auto",
     destination: destination || null,
     concurrency,
-    cookies: youtubeCookies,
+    cookies: siteCookies,
     formatSelector: null,
     mediaTitle: null,
     mediaThumbnail: null
@@ -537,7 +538,7 @@ async function autoProcessPastedLinks() {
       if (shouldInspect) {
         try {
           if (!mediaAnalyzing) updateAutoStatus("Analyzing…", "working");
-          const result = await invoke<MediaAnalysis>("analyze_media", { url, cookies: youtubeCookies });
+          const result = await invoke<MediaAnalysis>("analyze_media", { url, cookies: siteCookies });
           if (!result.entries.length) throw new Error("No downloadable media items were found.");
           analyses.push(result);
           succeeded.add(key);
@@ -548,7 +549,7 @@ async function autoProcessPastedLinks() {
             // Fetch formats only as a fallback; single-video YouTube results already
             // carry the format list in the metadata response.
             try {
-              const foundFormats = await invoke<MediaFormat[]>("get_media_formats", { url: result.entries[0].url, cookies: youtubeCookies });
+              const foundFormats = await invoke<MediaFormat[]>("get_media_formats", { url: result.entries[0].url, cookies: siteCookies });
               formats.push(...foundFormats);
             } catch {
               // Auto remains available when a source does not publish a separate format list.
@@ -606,22 +607,36 @@ async function autoProcessPastedLinks() {
         section.hidden = false;
         error.hidden = false;
         const rawError = mediaErrors.join(" · ");
-        const denied = /(?:HTTP(?: Error)? 403|403 Forbidden)/i.test(rawError);
+        const denied = /(?:HTTP(?: Error)? 403|403 Forbidden|HTTP Error 403: Blocked)/i.test(rawError);
         const needsYouTubeSignIn = /sign in to confirm|not a bot/i.test(rawError);
         const details = rawError
-          .replace(/^[^:]{1,100}:\s*/, "")
-          .replace(/^(?:Error|Exception):\s*/i, "")
-          .replace(/\s+/g, " ")
+          .replace(/^[^:]{1,100}:\\s*/, "")
+          .replace(/^(?:Error|Exception):\\s*/i, "")
+          .replace(/\\s+/g, " ")
           .trim()
           .slice(0, 1000);
+        const failedUrl = candidates.find(candidate => {
+          const host = new URL(candidate).hostname.toLowerCase();
+          return mediaErrors.some(item => item.startsWith(host + ":"));
+        }) || candidates[0];
+        const failedHost = new URL(failedUrl).hostname.toLowerCase().replace(/^www\\./, "").replace(/^m\\./, "");
+        const isReddit = failedHost === "reddit.com" || failedHost.endsWith(".reddit.com") ||
+          failedHost === "redd.it" || failedHost.endsWith(".redd.it");
+        const isFacebook = failedHost === "facebook.com" || failedHost.endsWith(".facebook.com") ||
+          failedHost === "fb.watch" || failedHost.endsWith(".fb.watch") ||
+          failedHost === "fb.com" || failedHost.endsWith(".fb.com");
         document.querySelector<HTMLElement>("#media-title")!.textContent = "Unavailable";
         error.textContent = needsYouTubeSignIn
-          ? (youtubeCookies
+          ? (siteCookies
               ? "YouTube rejected the imported session. Export a fresh Netscape-format cookies.txt from the browser where you are signed in, import it again, and retry."
-              : "YouTube requires a signed-in browser session. Click Import YouTube cookies and select a Netscape-format cookies.txt exported from your own browser, then paste the link again.")
-          : denied
-            ? `HTTP 403 · Source refused the request. ${details}`
-            : `Analysis failed · ${details || "The media extractor did not return an error detail."}`;
+              : "YouTube requires a signed-in browser session. Click Import site cookies and select a Netscape-format cookies.txt exported from your own browser, then paste the link again.")
+          : isReddit
+            ? `Reddit could not return this post's media metadata. ${denied ? "Reddit returned HTTP 403. " : ""}Open the post in Reddit and copy its full URL containing /comments/<post-id>/ (not a short /s/ share link). If the post requires sign-in, import a fresh Reddit cookies.txt from that same signed-in browser. Reddit may still block API requests from your current network/IP. ${details}`
+            : isFacebook
+              ? `Facebook refused the media request. ${denied ? "HTTP 403. " : ""}Check that the video opens in your browser, then import a fresh Facebook cookies.txt from that signed-in browser and retry. ${details}`
+              : denied
+                ? `HTTP 403 · Source refused the request. ${details}`
+                : `Analysis failed · ${details || "The media extractor did not return an error detail."}`;
       } else {
         section.hidden = true;
         error.hidden = true;
@@ -820,7 +835,7 @@ async function downloadSelectedMedia() {
           (document.querySelector<HTMLSelectElement>('[data-media-format="' + index + '"]')?.value || null);
         return invoke<Download>("start_download", {
           url: entry.url, kind, destination: destination || null, concurrency,
-          cookies: youtubeCookies, formatSelector, mediaTitle: entry.title, mediaThumbnail: entry.thumbnail
+          cookies: siteCookies, formatSelector, mediaTitle: entry.title, mediaThumbnail: entry.thumbnail
         });
       }));
       results.forEach((result, resultIndex) => {
@@ -842,8 +857,8 @@ async function downloadSelectedMedia() {
     updateMediaSelection();
   }
 }
-document.querySelector<HTMLButtonElement>("#import-youtube-cookies")!.addEventListener("click", async () => {
-  const button = document.querySelector<HTMLButtonElement>("#import-youtube-cookies")!;
+document.querySelector<HTMLButtonElement>("#import-site-cookies")!.addEventListener("click", async () => {
+  const button = document.querySelector<HTMLButtonElement>("#import-site-cookies")!;
   button.disabled = true;
   try {
     const selected = await openDialog({
@@ -852,15 +867,15 @@ document.querySelector<HTMLButtonElement>("#import-youtube-cookies")!.addEventLi
       filters: [{ name: "Netscape cookies", extensions: ["txt"] }]
     });
     if (typeof selected !== "string" || !selected) return;
-    youtubeCookies = await invoke<string>("read_cookies_file", { path: selected });
+    siteCookies = await invoke<string>("read_cookies_file", { path: selected });
     document.querySelector<HTMLElement>("#cookie-status")!.textContent =
       "Imported locally · private to active jobs until completion";
-    document.querySelector<HTMLButtonElement>("#clear-youtube-cookies")!.hidden = false;
+    document.querySelector<HTMLButtonElement>("#clear-site-cookies")!.hidden = false;
     // Failed URLs remain in the input. Re-arm them so importing cookies retries analysis.
     const input = document.querySelector<HTMLTextAreaElement>("#urls")!;
     input.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
       .forEach(link => autoAttempted.delete(normalizedLink(link)));
-    toast("YouTube cookies imported. Retrying pending media links.");
+    toast("Site cookies imported. Retrying pending media links.");
     scheduleAutoProcess(120);
   } catch (error) {
     toast(String(error), true);
@@ -868,11 +883,11 @@ document.querySelector<HTMLButtonElement>("#import-youtube-cookies")!.addEventLi
     button.disabled = false;
   }
 });
-document.querySelector<HTMLButtonElement>("#clear-youtube-cookies")!.addEventListener("click", () => {
-  youtubeCookies = null;
+document.querySelector<HTMLButtonElement>("#clear-site-cookies")!.addEventListener("click", () => {
+  siteCookies = null;
   document.querySelector<HTMLElement>("#cookie-status")!.textContent =
-    "Optional · needed only when YouTube asks for sign-in";
-  document.querySelector<HTMLButtonElement>("#clear-youtube-cookies")!.hidden = true;
+    "Optional · needed when a supported site requires sign-in";
+  document.querySelector<HTMLButtonElement>("#clear-site-cookies")!.hidden = true;
   toast("Cookies cleared for new tasks. Active downloads keep their private copy until they finish.");
 });
 
