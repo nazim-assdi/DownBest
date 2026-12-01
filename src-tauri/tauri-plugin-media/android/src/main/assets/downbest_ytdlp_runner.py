@@ -46,13 +46,23 @@ def _format_bytes(value: Any) -> str:
 
 
 def _impersonation_for_url(url: str) -> str:
-    """Facebook sometimes requires a Firefox TLS/browser fingerprint."""
+    """Choose the browser fingerprint used by the target social-site extractor."""
     try:
         host = (urlsplit(url).hostname or "").lower()
     except Exception:
         host = ""
-    if host == "facebook.com" or host.endswith(".facebook.com") or host == "fb.watch":
+    if (
+        host == "facebook.com"
+        or host.endswith(".facebook.com")
+        or host == "fb.com"
+        or host.endswith(".fb.com")
+        or host == "fb.watch"
+        or host.endswith(".fb.watch")
+        or host == "facebook.watch"
+    ):
         return "firefox"
+    # Reddit's post/API extractor currently works best with Chrome-style
+    # impersonation. Keep Chrome as the safe default for other supported sites.
     return "chrome"
 
 
