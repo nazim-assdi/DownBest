@@ -610,16 +610,16 @@ async function autoProcessPastedLinks() {
         const denied = /(?:HTTP(?: Error)? 403|403 Forbidden|HTTP Error 403: Blocked)/i.test(rawError);
         const needsYouTubeSignIn = /sign in to confirm|not a bot/i.test(rawError);
         const details = rawError
-          .replace(/^[^:]{1,100}:\\s*/, "")
-          .replace(/^(?:Error|Exception):\\s*/i, "")
-          .replace(/\\s+/g, " ")
+          .replace(/^[^:]{1,100}:\s*/, "")
+          .replace(/^(?:Error|Exception):\s*/i, "")
+          .replace(/\s+/g, " ")
           .trim()
           .slice(0, 1000);
         const failedUrl = candidates.find(candidate => {
           const host = new URL(candidate).hostname.toLowerCase();
           return mediaErrors.some(item => item.startsWith(host + ":"));
         }) || candidates[0];
-        const failedHost = new URL(failedUrl).hostname.toLowerCase().replace(/^www\\./, "").replace(/^m\\./, "");
+        const failedHost = new URL(failedUrl).hostname.toLowerCase().replace(/^www\./, "").replace(/^m\./, "");
         const isReddit = failedHost === "reddit.com" || failedHost.endsWith(".reddit.com") ||
           failedHost === "redd.it" || failedHost.endsWith(".redd.it");
         const isFacebook = failedHost === "facebook.com" || failedHost.endsWith(".facebook.com") ||
