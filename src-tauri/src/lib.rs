@@ -1141,7 +1141,7 @@ async fn inspect_media_json(
         configure_no_console(&mut command);
         // Bundled desktop yt-dlp standalone builds include curl-cffi.
         // Ask for Chrome TLS/client fingerprint during metadata extraction.
-        command.arg("--impersonate").arg("chrome")
+        command.arg("--impersonate").arg(media_impersonation_target(url))
             .arg("--dump-single-json").arg("--skip-download")
             .arg("--no-warnings").arg("--no-progress").arg("--no-colors")
             .arg("--retries").arg("2").arg("--socket-timeout").arg("20");
@@ -1216,6 +1216,24 @@ async fn inspect_media_json(
         }
         let tail: String = detail.chars().rev().take(900).collect::<String>().chars().rev().collect();
         Err(format!("Media extraction failed: {tail}"))
+    }
+}
+
+fn media_impersonation_target(raw_url: &str) -> &'static str {
+    let host = Url::parse(raw_url).ok()
+        .and_then(|parsed| parsed.host_str().map(str::to_ascii_lowercase))
+        .unwrap_or_default();
+    // Facebook's media endpoints are more compatible with a Firefox TLS
+    // fingerprint, while Reddit's JSON API currently expects Chrome-style
+    // request impersonation. Other extractors retain the Chrome default.
+    if host == "facebook.com" || host.ends_with(".facebook.com")
+        || host == "fb.com" || host.ends_with(".fb.com")
+        || host == "fb.watch" || host.ends_with(".fb.watch")
+        || host == "facebook.watch"
+    {
+        "firefox"
+    } else {
+        "chrome"
     }
 }
 
@@ -2558,7 +2576,7 @@ async fn run_media_download(
     configure_tool_environment(&mut command, &yt_dlp);
     configure_no_console(&mut command);
     // Use a real browser-like TLS handshake for site extractors and media requests.
-    command.arg("--impersonate").arg("chrome")
+    command.arg("--impersonate").arg(media_impersonation_target(url))
         .arg("--no-playlist").arg("--newline").arg("--progress").arg("--continue")
         .arg("--no-overwrites").arg("--keep-fragments")
         .arg("--socket-timeout").arg("20")
@@ -3148,11 +3166,22 @@ mod lite_mode_tests {
             "https://www.instagram.com/reel/ABC123/",
             "https://instagr.am/p/ABC123/",
             "https://www.threads.net/@creator/post/123",
+            "https://www.reddit.com/r/videos/comments/abc123/sample_video/",
+            "https://redd.it/abc123",
             "https://clips.twitch.tv/example",
         ] {
             let parsed = url::Url::parse(raw).expect("valid social media URL");
             assert!(needs_media_extractor(&parsed), "{raw} should use yt-dlp");
         }
+    }
+
+    #[test]
+    fn social_sites_use_their_expected_browser_fingerprints() {
+        assert_eq!(super::media_impersonation_target("https://www.facebook.com/watch/?v=123"), "firefox");
+        assert_eq!(super::media_impersonation_target("https://fb.watch/abc123/"), "firefox");
+        assert_eq!(super::media_impersonation_target("https://www.reddit.com/r/videos/comments/abc123/"), "chrome");
+        assert_eq!(super::media_impersonation_target("https://redd.it/abc123"), "chrome");
+        assert_eq!(super::media_impersonation_target("https://www.youtube.com/watch?v=abc123"), "chrome");
     }
 
     #[test]
