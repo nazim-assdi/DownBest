@@ -462,7 +462,14 @@ fn view_of(record: &DownloadRecord) -> DownloadView {
     let downloaded = record.downloaded.load(Ordering::Relaxed);
     let calculated = record.total.filter(|n| *n > 0)
         .map(|n| (downloaded as f64 / n as f64 * 100.0).clamp(0.0, 100.0)).unwrap_or(0.0);
-    let progress = record.progress_override.unwrap_or(calculated);
+    // yt-dlp reports progress per selected stream. For separate video/audio
+    // downloads, one stream can reach 100% while the other is still transferring
+    // or FFmpeg is still merging. Reserve 100% for the verified Completed state.
+    let progress = if record.status == "Completed" {
+        100.0
+    } else {
+        record.progress_override.unwrap_or(calculated).clamp(0.0, 99.0)
+    };
     DownloadView {
         id: record.id.clone(), url: record.url.clone(), file_name: record.file_name.clone(),
         kind: record.kind.clone(), status: record.status.clone(), destination: record.destination.clone(),
@@ -3239,6 +3246,32 @@ mod lite_mode_tests {
         assert_eq!(updated.speed_bytes_sec, 1537);
         assert_eq!(updated.status, "Downloading");
         assert_eq!(updated.media_activity.as_deref(), Some("Downloading media"));
+    }
+
+    #[test]
+    fn media_progress_stays_below_complete_until_job_finishes() {
+        let manager = DownloadManager::default();
+        let mut record = queued_record("yt-dlp-stream-finish");
+        record.status = "Downloading".into();
+        record.total = Some(10_000);
+        record.downloaded.store(10_000, Ordering::Relaxed);
+        // Android's progress hook may also report 100% for only the first
+        // stream before yt-dlp downloads its next stream or FFmpeg merges them.
+        record.progress_override = Some(100.0);
+        manager.records.lock().expect("lock queue")
+            .insert(record.id.clone(), record);
+
+        let records = manager.records.lock().expect("lock queue");
+        let active = records.get("yt-dlp-stream-finish").expect("active media job");
+        assert_eq!(super::view_of(active).progress, 99.0);
+        drop(records);
+
+        if let Ok(mut records) = manager.records.lock() {
+            records.get_mut("yt-dlp-stream-finish").expect("active media job").status = "Completed".into();
+        }
+        let records = manager.records.lock().expect("lock queue");
+        let completed = records.get("yt-dlp-stream-finish").expect("completed media job");
+        assert_eq!(super::view_of(completed).progress, 100.0);
     }
 
     #[test]
