@@ -2576,7 +2576,7 @@ async fn run_media_download(
     configure_tool_environment(&mut command, &yt_dlp);
     configure_no_console(&mut command);
     // Use a real browser-like TLS handshake for site extractors and media requests.
-    command.arg("--impersonate").arg(media_impersonation_target(url))
+    command.arg("--impersonate").arg(media_impersonation_target(url.as_str()))
         .arg("--no-playlist").arg("--newline").arg("--progress").arg("--continue")
         .arg("--no-overwrites").arg("--keep-fragments")
         .arg("--socket-timeout").arg("20")
