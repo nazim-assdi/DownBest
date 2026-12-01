@@ -93,7 +93,11 @@ def main() -> None:
         assert percent == 33.3
 
         assert runner._impersonation_for_url("https://www.facebook.com/watch/") == "firefox"
+        assert runner._impersonation_for_url("https://m.facebook.com/reel/123") == "firefox"
+        assert runner._impersonation_for_url("https://fb.com/watch/?v=123") == "firefox"
         assert runner._impersonation_for_url("https://fb.watch/abc123/") == "firefox"
+        assert runner._impersonation_for_url("https://www.reddit.com/r/videos/comments/abc123/") == "chrome"
+        assert runner._impersonation_for_url("https://redd.it/abc123") == "chrome"
         assert runner._impersonation_for_url("https://www.youtube.com/watch?v=abc") == "chrome"
 
         print("Android yt-dlp runner regression checks passed: typed impersonation targets and safe fallback.")
