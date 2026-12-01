@@ -94,7 +94,7 @@ root.innerHTML = [
   '</aside>',
   '<main class="main">',
   '<header><h1>Downloads</h1><div class="right-head"><button id="appearance" class="appearance-button" type="button" title="Appearance" aria-expanded="false">' + icons.settings + '<span>Appearance</span></button><button id="refresh" class="refresh-button" title="Refresh">' + icons.refresh + '</button></div></header>',
-  '<section id="appearance-panel" class="appearance-panel" hidden aria-label="Appearance settings"><div class="appearance-heading"><div><h2>Appearance</h2></div><button id="close-appearance" class="close-appearance" type="button" aria-label="Close appearance settings">×</button></div><div class="theme-options"><button class="theme-option" type="button" data-theme-choice="eye" aria-pressed="true"><span class="theme-preview preview-eye"><i></i><b></b><em></em></span><span><b>Eye comfort</b></span><span class="theme-check">✓</span></button><button class="theme-option" type="button" data-theme-choice="dark" aria-pressed="false"><span class="theme-preview preview-dark"><i></i><b></b><em></em></span><span><b>Dark</b></span><span class="theme-check">✓</span></button><button class="theme-option" type="button" data-theme-choice="light" aria-pressed="false"><span class="theme-preview preview-light"><i></i><b></b><em></em></span><span><b>Light</b></span><span class="theme-check">✓</span></button></div><div class="comfort-controls"><label class="toggle-row"><span><b>Reduce motion</b></span><input id="reduce-motion" type="checkbox"><i></i></label><label class="toggle-row"><span><b>Larger text</b></span><input id="large-text" type="checkbox"><i></i></label></div></section>',  '<section class="panel composer"><div class="section-top"><h2>Add links</h2></div>',
+  '<section id="appearance-panel" class="appearance-panel" hidden aria-label="Appearance settings"><div class="appearance-heading"><div><h2>Appearance</h2></div><button id="close-appearance" class="close-appearance" type="button" aria-label="Close appearance settings">×</button></div><div class="theme-options"><button class="theme-option" type="button" data-theme-choice="eye" aria-pressed="true"><span class="theme-preview preview-eye"><i></i><b></b><em></em></span><span><b>Eye comfort</b></span><span class="theme-check">✓</span></button><button class="theme-option" type="button" data-theme-choice="dark" aria-pressed="false"><span class="theme-preview preview-dark"><i></i><b></b><em></em></span><span><b>Dark</b></span><span class="theme-check">✓</span></button><button class="theme-option" type="button" data-theme-choice="light" aria-pressed="false"><span class="theme-preview preview-light"><i></i><b></b><em></em></span><span><b>Light</b></span><span class="theme-check">✓</span></button></div><div class="comfort-controls"><label class="toggle-row"><span><b>Larger text</b></span><input id="large-text" type="checkbox"><i></i></label></div></section>',  '<section class="panel composer"><div class="section-top"><h2>Add links</h2></div>',
   '<div id="download-form"><div class="url-label-row"><label for="urls">LINKS</label><span id="url-count">0</span></div><div class="urlbox"><span>' + icons.link + '</span><textarea id="urls" rows="3" placeholder="Paste links here, one per line…"></textarea></div><div class="auto-detect-hint" id="auto-status-wrap" hidden><i></i><span id="auto-status"></span></div><div class="cookie-tools"><button id="import-youtube-cookies" class="cookie-button" type="button">Import YouTube cookies</button><span id="cookie-status">Optional · needed only when YouTube asks for sign-in</span><button id="clear-youtube-cookies" class="cookie-clear" type="button" hidden>Clear</button></div>',
   '<div class="fields">',
   '<div><label for="concurrency">SPEED</label><select id="concurrency"><option value="2">Low · 2 connections</option><option value="4">Balanced · 4 connections</option><option value="8">Fast · 8 connections</option><option value="16" selected>Max · 16 connections</option></select></div>',
@@ -316,21 +316,16 @@ function scheduleRefresh(delay?: number) {
   }, delay === undefined ? 300 : delay);
 }
 type Theme = "eye" | "dark" | "light";
-type Preferences = { theme: Theme; reduceMotion: boolean; largeText: boolean };
+type Preferences = { theme: Theme; largeText: boolean };
 const PREFERENCE_KEY = "downbest-lite-appearance-v1";
 function loadPreferences(): Preferences {
-  const fallback: Preferences = {
-    theme: "eye",
-    reduceMotion: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false,
-    largeText: false
-  };
+  const fallback: Preferences = { theme: "eye", largeText: false };
   try {
     const saved = localStorage.getItem(PREFERENCE_KEY);
     if (!saved) return fallback;
     const parsed = JSON.parse(saved) as Partial<Preferences>;
     return {
       theme: parsed.theme === "dark" || parsed.theme === "light" || parsed.theme === "eye" ? parsed.theme : fallback.theme,
-      reduceMotion: typeof parsed.reduceMotion === "boolean" ? parsed.reduceMotion : fallback.reduceMotion,
       largeText: typeof parsed.largeText === "boolean" ? parsed.largeText : false
     };
   } catch { return fallback; }
@@ -338,14 +333,11 @@ function loadPreferences(): Preferences {
 let preferences = loadPreferences();
 function applyPreferences() {
   document.documentElement.dataset.theme = preferences.theme;
-  document.documentElement.dataset.reduceMotion = String(preferences.reduceMotion);
   document.documentElement.dataset.largeText = String(preferences.largeText);
   document.querySelectorAll<HTMLButtonElement>("[data-theme-choice]").forEach(button => {
     button.setAttribute("aria-pressed", String(button.dataset.themeChoice === preferences.theme));
   });
-  const motion = document.querySelector<HTMLInputElement>("#reduce-motion");
   const textSize = document.querySelector<HTMLInputElement>("#large-text");
-  if (motion) motion.checked = preferences.reduceMotion;
   if (textSize) textSize.checked = preferences.largeText;
   try { localStorage.setItem(PREFERENCE_KEY, JSON.stringify(preferences)); } catch { /* storage can be disabled */ }
 }
@@ -364,9 +356,6 @@ appearanceButton.addEventListener("click", () => setAppearanceOpen(appearancePan
 document.querySelector("#close-appearance")!.addEventListener("click", () => setAppearanceOpen(false));
 document.querySelectorAll<HTMLButtonElement>("[data-theme-choice]").forEach(button => {
   button.addEventListener("click", () => setPreference("theme", button.dataset.themeChoice as Theme));
-});
-document.querySelector<HTMLInputElement>("#reduce-motion")!.addEventListener("change", event => {
-  setPreference("reduceMotion", (event.currentTarget as HTMLInputElement).checked);
 });
 document.querySelector<HTMLInputElement>("#large-text")!.addEventListener("change", event => {
   setPreference("largeText", (event.currentTarget as HTMLInputElement).checked);
