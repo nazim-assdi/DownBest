@@ -55,6 +55,12 @@ def main() -> None:
         assert firefox_options.get("impersonate") is firefox
         assert isinstance(firefox_options["impersonate"], ImpersonateTarget)
 
+        # If Firefox is not part of an Android curl-cffi build, Facebook
+        # falls back to a registered Chrome target rather than dropping
+        # browser impersonation completely.
+        runner._available_impersonate_targets = lambda: [(chrome, "curl_cffi")]
+        assert runner._select_impersonate_target("firefox") is chrome
+
         # If the Android curl-cffi adapter is absent or its native library fails
         # to load, the runner must omit impersonation and continue with yt-dlp's
         # regular networking instead of failing in YoutubeDL.__init__.
@@ -100,7 +106,49 @@ def main() -> None:
         assert runner._impersonation_for_url("https://redd.it/abc123") == "chrome"
         assert runner._impersonation_for_url("https://www.youtube.com/watch?v=abc") == "chrome"
 
-        print("Android yt-dlp runner regression checks passed: typed impersonation targets and safe fallback.")
+        # The Python hook must forward every intermediate sample to the native
+        # callback, not only the final 100% state.
+        callback_samples = []
+
+        class FakeCallback:
+            def onProgressUpdate(self, progress, eta, line):
+                callback_samples.append((progress, eta, line))
+
+        class FakeYoutubeDL:
+            def __init__(self, options):
+                self.options = options
+            def __enter__(self):
+                return self
+            def __exit__(self, *_):
+                return False
+            def download(self, urls):
+                for current in (0, 25, 50, 75, 100):
+                    data = {
+                        "status": "downloading",
+                        "downloaded_bytes": current,
+                        "total_bytes": 100,
+                        "speed": 10,
+                        "eta": 1,
+                    }
+                    for hook in self.options["progress_hooks"]:
+                        hook(data)
+                return 0
+
+        original_youtube_dl = runner.YoutubeDL
+        try:
+            runner.YoutubeDL = FakeYoutubeDL
+            assert runner.download(
+                "https://www.youtube.com/watch?v=abc",
+                "/tmp/video.mp4",
+                "best",
+                progress_callback=FakeCallback(),
+            ) == "OK"
+        finally:
+            runner.YoutubeDL = original_youtube_dl
+        assert [sample[0] for sample in callback_samples] == [0, 25, 50, 75, 100]
+        assert len(callback_samples) == 5
+
+        print("Android yt-dlp runner regression checks passed: progress callbacks, browser targets and safe fallbacks.")
 
 
 if __name__ == "__main__":
