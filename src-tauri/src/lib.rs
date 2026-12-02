@@ -468,7 +468,7 @@ fn view_of(record: &DownloadRecord) -> DownloadView {
     let progress = if record.status == "Completed" {
         100.0
     } else {
-        record.progress_override.unwrap_or(calculated).clamp(0.0, 99.0)
+        record.progress_override.unwrap_or(calculated).clamp(0.0, 92.0)
     };
     DownloadView {
         id: record.id.clone(), url: record.url.clone(), file_name: record.file_name.clone(),
@@ -3284,15 +3284,16 @@ mod lite_mode_tests {
         record.status = "Downloading".into();
         record.total = Some(10_000);
         record.downloaded.store(10_000, Ordering::Relaxed);
-        // Android's progress hook may also report 100% for only the first
-        // stream before yt-dlp downloads its next stream or FFmpeg merges them.
+        // A video-only stream may reach 100% before yt-dlp starts the
+        // separate audio stream or FFmpeg merges the final output. The visible
+        // active-job bar must leave a clear gap until output verification ends.
         record.progress_override = Some(100.0);
         manager.records.lock().expect("lock queue")
             .insert(record.id.clone(), record);
 
         let records = manager.records.lock().expect("lock queue");
         let active = records.get("yt-dlp-stream-finish").expect("active media job");
-        assert_eq!(super::view_of(active).progress, 99.0);
+        assert_eq!(super::view_of(active).progress, 92.0);
         drop(records);
 
         if let Ok(mut records) = manager.records.lock() {
