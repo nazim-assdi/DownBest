@@ -1996,6 +1996,7 @@ async fn download_http_without_range_support(
         ));
     }
 
+    let original_target = target.clone();
     if let Some(remote_name) = response_suggested_name(&response) {
         let current_name = target.file_name().and_then(|value| value.to_str()).unwrap_or("");
         if remote_name != current_name {
@@ -2013,13 +2014,10 @@ async fn download_http_without_range_support(
 
     // Range resume is not reliable on this host. Discard stale range parts and
     // restart from byte zero so old partial bytes cannot corrupt the new file.
-    let old_target = target.clone();
-    let old_temp = PathBuf::from(format!("{}.downbest-{}.tmp", old_target.display(), id));
-    let _ = fs::remove_file(old_temp).await;
-    let temp = PathBuf::from(format!("{}.downbest-{}.tmp", target.display(), id));
-    if temp != PathBuf::from(format!("{}.downbest-{}.tmp", old_target.display(), id)) {
-        let _ = fs::remove_file(temp).await;
-    }
+    let original_temp = PathBuf::from(format!("{}.downbest-{}.tmp", original_target.display(), id));
+    let _ = fs::remove_file(original_temp).await;
+    let current_temp = PathBuf::from(format!("{}.downbest-{}.tmp", target.display(), id));
+    let _ = fs::remove_file(current_temp).await;
     let _ = fs::remove_dir_all(job_work_dir(id).join("http-parts")).await;
     reset_progress(manager, id);
 
@@ -3890,7 +3888,7 @@ mod lite_mode_tests {
         });
 
         let manager = DownloadManager::default();
-        let mut record = super::queued_record("range-free-job");
+        let mut record = queued_record("range-free-job");
         record.destination = root.display().to_string();
         manager.records.lock().expect("lock queue")
             .insert(record.id.clone(), record);
