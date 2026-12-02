@@ -108,6 +108,14 @@ root.innerHTML = [
   '</main></div><div id="toast" class="toast"></div>'
 ].join("");
 
+function isYouTubeUrl(raw: string): boolean {
+  try {
+    const host = new URL(raw).hostname.toLowerCase().replace(/^(www\\.|m\\.)/, "");
+    return host === "youtube.com" || host.endsWith(".youtube.com") ||
+      host === "youtu.be" || host === "youtube-nocookie.com" || host.endsWith(".youtube-nocookie.com");
+  } catch { return false; }
+}
+
 function mediaSourceLabel(raw: string): string {
   try {
     const host = new URL(raw).hostname.toLowerCase().replace(/^www\./, "").replace(/^m\./, "");
@@ -159,9 +167,9 @@ function renderDownloads() {
   list.innerHTML = visible.map(d => {
     const done = d.status === "Completed";
     const rawPct = Math.max(0, Number.isFinite(d.progress) ? d.progress : 0);
-    // A media stream can finish before its separate audio stream and final
-    // merge. Never draw a visually full bar until the backend verifies output.
-    const pct = done ? 100 : Math.min(92, rawPct);
+    // YouTube gets the full live scale while retaining a tiny gap until the
+    // backend verifies the merged/final output. Other sites keep the prior cap.
+    const pct = done ? 100 : Math.min(isYouTubeUrl(d.url) ? 99 : 92, rawPct);
     const failedItem = d.status === "Failed";
     const cancelled = d.status === "Cancelled";
     const paused = d.status === "Paused";
@@ -747,7 +755,7 @@ function updateMediaSelection() {
     if (state) state.textContent = status || "";
     if (progress) {
       const active = !!existing && !finalStatus(existing.status);
-      const pct = existing ? (existing.status === "Completed" ? 100 : Math.max(0, Math.min(92, existing.progress || 0))) : 0;
+      const pct = existing ? (existing.status === "Completed" ? 100 : Math.max(0, Math.min(isYouTubeUrl(existing.url) ? 99 : 92, existing.progress || 0))) : 0;
       const speed = existing ? Math.max(0, existing.speed_bytes_sec || liveSpeeds.get(existing.id) || 0) : 0;
       const eta = existing?.total_bytes && speed > 0 ? formatTime((existing.total_bytes-existing.downloaded_bytes)/speed) : "—";
       const actions = existing && !finalStatus(existing.status)
