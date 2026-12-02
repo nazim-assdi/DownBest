@@ -322,11 +322,11 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
             val runnerFile = File(root, "downbest_ytdlp_runner.py")
             val runnerVersion = File(root, ".runner-version")
             if (!runnerFile.isFile || !runnerVersion.isFile ||
-                runnerVersion.readText() != "11") {
+                runnerVersion.readText() != "12") {
                 activity.assets.open("downbest_ytdlp_runner.py").buffered().use { input ->
                     runnerFile.outputStream().buffered().use { output -> input.copyTo(output, 64 * 1024) }
                 }
-                runnerVersion.writeText("11")
+                runnerVersion.writeText("12")
             }
 
             val wheelNames = try {
@@ -562,25 +562,46 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
                     ?.takeIf { it.isNotEmpty() && it.matches(Regex("[A-Za-z0-9._-]+")) }
                 val maxHeight = selector?.takeIf { it.startsWith("max-height-") }
                     ?.removePrefix("max-height-")?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
+                val facebookUrl = isFacebookUrl(args.url)
                 val selectedFormat = when {
                     args.kind == "audio" -> "bestaudio/best"
                     exactFormat != null -> exactFormat
                     args.kind == "video-only" -> if (maxHeight != null) "bestvideo[height<=$maxHeight]/bestvideo" else "bestvideo"
-                    maxHeight != null -> "best[height<=$maxHeight][ext=mp4][acodec!=none]/best[height<=$maxHeight][acodec!=none]"
+                    maxHeight != null && facebookUrl ->
+                        "best[height<=$maxHeight][ext=mp4][vcodec!=none][acodec!=none]/" +
+                            "best[height<=$maxHeight][vcodec!=none][acodec!=none]/" +
+                            "best[height<=$maxHeight][vcodec!=none]/best[vcodec!=none]/best"
+                    maxHeight != null ->
+                        "best[height<=$maxHeight][ext=mp4][acodec!=none]/best[height<=$maxHeight][acodec!=none]"
+                    facebookUrl ->
+                        "best[ext=mp4][vcodec!=none][acodec!=none]/" +
+                            "best[vcodec!=none][acodec!=none]/best[vcodec!=none]/best"
                     else -> "best[ext=mp4][acodec!=none]/best[acodec!=none]"
                 }
                 if (isCancelled(args.jobId, generation)) throw InterruptedException("Download cancelled.")
+                // Emit an initial zero sample so the Android UI creates the live bar
+                // before the first network chunk arrives.
+                val initialProgress = JSObject()
+                initialProgress.put("progress", 0.0)
+                initialProgress.put("downloadedBytes", 0L)
+                initialProgress.put("speedBytesSec", 0L)
+                initialProgress.put("etaSeconds", 0L)
+                initialProgress.put("line", "[download] 0%")
+                sendProgressOnMainThread(args.onProgress, initialProgress)
+
                 val progressSpeedLock = Any()
                 var lastProgressBytes = 0L
                 var lastProgressAtNanos = System.nanoTime()
                 var smoothedSpeedBytesPerSecond = 0L
+                var lastChannelProgressAtNanos = 0L
                 val progressCallback = DownloadProgressCallback { progress, eta, line ->
                     if (isCancelled(args.jobId, generation) || Thread.currentThread().isInterrupted) {
                         throw InterruptedException("Download cancelled.")
                     }
                     val progressLine = line ?: ""
                     val payload = JSObject()
-                    payload.put("progress", progress.toDouble())
+                    val progressValue = progress.toDouble().coerceIn(0.0, 100.0)
+                    payload.put("progress", progressValue)
                     payload.put("etaSeconds", eta)
                     payload.put("line", progressLine)
                     val jobMarker = " - ${args.jobId}."
@@ -594,8 +615,8 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
                     val diskBytes = if (partialFiles.isNotEmpty()) partialFiles.sumOf { it.length() }
                         else matchingFiles.filterNot { it.name.endsWith(".ytdl") }
                             .maxOfOrNull { it.length() } ?: 0L
-                    val downloadedBytes = if (parsedTotal != null && progress > 0.0) {
-                        (parsedTotal * progress / 100.0).toLong().coerceAtLeast(0L)
+                    val downloadedBytes = if (parsedTotal != null && progressValue > 0.0) {
+                        (parsedTotal * progressValue / 100.0).toLong().coerceAtLeast(0L)
                     } else diskBytes
                     payload.put("downloadedBytes", downloadedBytes)
                     val nowNanos = System.nanoTime()
@@ -620,16 +641,21 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
                     }
                     val speedBytesPerSecond = parseSpeedBytesPerSecond(progressLine) ?: sampledSpeed
                     payload.put("speedBytesSec", speedBytesPerSecond)
-                    val estimatedTotal = parsedTotal ?: if (progress > 0.0 && downloadedBytes > 0L) {
-                        (downloadedBytes * 100.0 / progress).toLong()
+                    val estimatedTotal = parsedTotal ?: if (progressValue > 0.0 && downloadedBytes > 0L) {
+                        (downloadedBytes * 100.0 / progressValue).toLong()
                     } else null
                     if (estimatedTotal != null && estimatedTotal > 0L) {
                         payload.put("totalBytes", estimatedTotal)
                     }
-                    try {
-                        args.onProgress?.send(payload)
-                    } catch (_: Exception) {
-                        // A closed progress channel must not abort the transfer.
+                    // Tauri's Android WebView channel is dispatched on the UI thread.
+                    // Throttle to avoid flooding the bridge while preserving smooth
+                    // updates; always forward the final stream sample.
+                    val shouldSend = lastChannelProgressAtNanos == 0L ||
+                        nowNanos - lastChannelProgressAtNanos >= 120_000_000L ||
+                        progressValue >= 99.9
+                    if (shouldSend) {
+                        lastChannelProgressAtNanos = nowNanos
+                        sendProgressOnMainThread(args.onProgress, payload)
                     }
                 }
                 val future = mediaExecutor.submit<String> {
@@ -718,7 +744,14 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
                     while (root.cause != null && root.cause !== root && visited.add(root)) {
                         root = root.cause!!
                     }
-                    invoke.reject(root.message?.takeIf { it.isNotBlank() } ?: root.toString())
+                    val message = root.message?.takeIf { it.isNotBlank() } ?: root.toString()
+                    val runtimeInfo = if (pythonRunnerReady) {
+                        try { pythonRunnerCall("get_capabilities") } catch (_: Exception) { "" }
+                    } else ""
+                    val detail = if (runtimeInfo.isNotBlank()) {
+                        "$message (Android extractor: $runtimeInfo)"
+                    } else message
+                    invoke.reject(detail)
                 }
             } finally {
                 cancelledGenerations.remove(args.jobId, generation)
@@ -730,6 +763,38 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
         val name = fileName.lowercase()
         return name.endsWith(".part") || name.contains(".part-frag") ||
             name.endsWith(".ytdl") || name.endsWith(".temp") || name.endsWith(".tmp")
+    }
+
+    private fun isFacebookUrl(raw: String): Boolean {
+        val host = try {
+            Uri.parse(raw).host?.lowercase().orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+        return host == "facebook.com" || host.endsWith(".facebook.com") ||
+            host == "fb.com" || host.endsWith(".fb.com") ||
+            host == "fb.watch" || host.endsWith(".fb.watch") ||
+            host == "facebook.watch"
+    }
+
+    private fun sendProgressOnMainThread(channel: Channel?, payload: JSObject) {
+        if (channel == null) return
+        try {
+            activity.runOnUiThread {
+                try {
+                    channel.send(payload)
+                } catch (_: Exception) {
+                    // A closed WebView progress channel must not abort the media transfer.
+                }
+            }
+        } catch (_: Exception) {
+            // During activity teardown, try the thread-safe native channel as a fallback.
+            try {
+                channel.send(payload)
+            } catch (_: Exception) {
+                // The download continues; its final status will still be reported.
+            }
+        }
     }
 
     private fun parseTotalBytes(line: String): Long? {
