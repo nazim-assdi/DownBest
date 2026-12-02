@@ -157,8 +157,11 @@ function renderDownloads() {
   }
 
   list.innerHTML = visible.map(d => {
-    const pct = Math.max(0, Math.min(100, Number.isFinite(d.progress) ? d.progress : 0));
     const done = d.status === "Completed";
+    const rawPct = Math.max(0, Number.isFinite(d.progress) ? d.progress : 0);
+    // A media stream can finish before its separate audio stream and final
+    // merge. Never draw a visually full bar until the backend verifies output.
+    const pct = done ? 100 : Math.min(92, rawPct);
     const failedItem = d.status === "Failed";
     const cancelled = d.status === "Cancelled";
     const paused = d.status === "Paused";
@@ -744,7 +747,7 @@ function updateMediaSelection() {
     if (state) state.textContent = status || "";
     if (progress) {
       const active = !!existing && !finalStatus(existing.status);
-      const pct = existing ? Math.max(0, Math.min(100, existing.progress || 0)) : 0;
+      const pct = existing ? (existing.status === "Completed" ? 100 : Math.max(0, Math.min(92, existing.progress || 0))) : 0;
       const speed = existing ? Math.max(0, existing.speed_bytes_sec || liveSpeeds.get(existing.id) || 0) : 0;
       const eta = existing?.total_bytes && speed > 0 ? formatTime((existing.total_bytes-existing.downloaded_bytes)/speed) : "—";
       const actions = existing && !finalStatus(existing.status)
