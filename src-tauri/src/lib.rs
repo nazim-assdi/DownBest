@@ -1964,6 +1964,78 @@ async fn response_from_offset(
     Err(format!("Server returned HTTP {} while resuming.", response.status()))
 }
 
+async fn download_http_without_range_support(
+    client: &Client,
+    url: &str,
+    target: &mut PathBuf,
+    destination: &Path,
+    id: &str,
+    manager: &DownloadManager,
+    cancel: &CancellationToken,
+) -> Result<(), String> {
+    if cancel.is_cancelled() {
+        return Err("Cancelled".into());
+    }
+
+    // Some file hosts reject the one-byte Range probe (416/405/501) even
+    // though a normal GET works. Retry once without Range and stream the
+    // complete response instead of requiring byte-range support.
+    let response = tokio::select! {
+        _ = cancel.cancelled() => return Err("Cancelled".into()),
+        result = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            client.get(url).send(),
+        ) => result
+            .map_err(|_| "The server did not respond to a normal download request within 30 seconds.".to_string())?
+            .map_err(|error| format!("Fallback download connection failed: {error}"))?,
+    };
+    if !response.status().is_success() {
+        return Err(format!(
+            "Server returned HTTP {} on a normal download request.",
+            response.status()
+        ));
+    }
+
+    if let Some(remote_name) = response_suggested_name(&response) {
+        let current_name = target.file_name().and_then(|value| value.to_str()).unwrap_or("");
+        if remote_name != current_name {
+            *target = reserve_response_path(manager, id, destination, &remote_name)?;
+        }
+    }
+
+    let etag = response.headers().get(header::ETAG)
+        .and_then(|value| value.to_str().ok()).map(str::to_string);
+    let modified = response.headers().get(header::LAST_MODIFIED)
+        .and_then(|value| value.to_str().ok()).map(str::to_string);
+    let total = response.content_length().filter(|value| *value > 0);
+    set_validators(manager, id, etag, modified);
+    set_total(manager, id, total);
+
+    // Range resume is not reliable on this host. Discard stale range parts and
+    // restart from byte zero so old partial bytes cannot corrupt the new file.
+    let old_target = target.clone();
+    let old_temp = PathBuf::from(format!("{}.downbest-{}.tmp", old_target.display(), id));
+    let _ = fs::remove_file(old_temp).await;
+    let temp = PathBuf::from(format!("{}.downbest-{}.tmp", target.display(), id));
+    if temp != PathBuf::from(format!("{}.downbest-{}.tmp", old_target.display(), id)) {
+        let _ = fs::remove_file(temp).await;
+    }
+    let _ = fs::remove_dir_all(job_work_dir(id).join("http-parts")).await;
+    reset_progress(manager, id);
+
+    stream_to_target(
+        response,
+        target.as_path(),
+        id,
+        manager,
+        progress_counter(manager, id)?,
+        cancel,
+        false,
+        0,
+        total,
+    ).await
+}
+
 async fn download_http(
     client: &Client, url: &str, target: &mut PathBuf, destination: &Path, id: &str,
     concurrency: usize, manager: &DownloadManager, cancel: &CancellationToken,
@@ -1979,16 +2051,26 @@ async fn download_http(
         .map_err(|e| format!("Connection failed: {e}"))?;
 
     let probe_total = if probe.status() == StatusCode::PARTIAL_CONTENT {
-        let (start, end, total) = parse_content_range_span(probe.headers().get(header::CONTENT_RANGE))
-            .ok_or_else(|| "The server returned an invalid Content-Range header.".to_string())?;
-        if start != 0 || end != 0 {
-            return Err("The server returned an unexpected range while checking the download.".into());
+        match parse_content_range_span(probe.headers().get(header::CONTENT_RANGE)) {
+            Some((0, 0, Some(total))) if total > 0 => total,
+            // A few hosts/proxies send a malformed partial response to Range
+            // requests but still serve the resource with a normal GET.
+            _ => {
+                drop(probe);
+                return download_http_without_range_support(
+                    client, url, target, destination, id, manager, cancel,
+                ).await;
+            }
         }
-        total.ok_or_else(|| "The server supports ranges but did not report the total file size.".to_string())?
     } else if probe.status().is_success() {
         probe.content_length().unwrap_or(0)
     } else {
-        return Err(format!("Server returned HTTP {} while checking range support.", probe.status()));
+        // Range is an optimization, not a requirement. Try an ordinary GET
+        // when the probe is rejected (for example 416, 405 or 501).
+        drop(probe);
+        return download_http_without_range_support(
+            client, url, target, destination, id, manager, cancel,
+        ).await;
     };
     let probe_total = if probe_total == 0 { None } else { Some(probe_total) };
 
@@ -3757,6 +3839,88 @@ mod lite_mode_tests {
         let safe = super::sanitize_download_filename("../../folder/installer%20x.exe")
             .expect("sanitized path");
         assert_eq!(safe, "installer x.exe");
+    }
+
+    #[tokio::test]
+    async fn direct_http_download_falls_back_when_server_rejects_range_probe() {
+        let root = std::env::temp_dir().join(format!("downbest-http-no-range-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).expect("create test directory");
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind local HTTP server");
+        listener.set_nonblocking(true).expect("set bounded HTTP accept");
+        let address = listener.local_addr().expect("read local server address");
+
+        let server = std::thread::spawn(move || {
+            const BODY: &[u8] = b"ordinary GET works without byte ranges";
+            for step in 0..2 {
+                let deadline = Instant::now() + std::time::Duration::from_secs(10);
+                let (mut socket, _) = loop {
+                    match listener.accept() {
+                        Ok(connection) => break connection,
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                            std::thread::sleep(std::time::Duration::from_millis(10));
+                        }
+                        Err(error) => panic!("timed out waiting for HTTP request {step}: {error}"),
+                    }
+                };
+                socket.set_nonblocking(false).expect("set blocking HTTP connection");
+                socket.set_read_timeout(Some(std::time::Duration::from_secs(5))).ok();
+                let mut request = Vec::new();
+                let mut buffer = [0u8; 1024];
+                while !request.windows(4).any(|part| part == b"\r\n\r\n") {
+                    let read = socket.read(&mut buffer).expect("read HTTP headers");
+                    if read == 0 { break; }
+                    request.extend_from_slice(&buffer[..read]);
+                }
+                let request_text = String::from_utf8_lossy(&request).to_ascii_lowercase();
+                if step == 0 {
+                    assert!(request_text.contains("range: bytes=0-0"));
+                    socket.write_all(
+                        b"HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    ).expect("reject range probe");
+                } else {
+                    assert!(!request_text.contains("range: bytes="));
+                    let headers = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Disposition: attachment; filename=range-free.bin\r\nConnection: close\r\n\r\n",
+                        BODY.len()
+                    );
+                    socket.write_all(headers.as_bytes()).expect("write normal GET headers");
+                    socket.write_all(BODY).expect("write normal GET body");
+                }
+            }
+        });
+
+        let manager = DownloadManager::default();
+        let mut record = super::queued_record("range-free-job");
+        record.destination = root.display().to_string();
+        manager.records.lock().expect("lock queue")
+            .insert(record.id.clone(), record);
+        let mut target = root.join("placeholder.bin");
+        let client = Client::builder()
+            .default_headers({
+                let mut headers = header::HeaderMap::new();
+                headers.insert(header::ACCEPT_ENCODING, header::HeaderValue::from_static("identity"));
+                headers
+            })
+            .build().expect("create HTTP client");
+
+        let result = download_http(
+            &client,
+            &format!("http://{address}/opaque-download"),
+            &mut target,
+            &root,
+            "range-free-job",
+            1,
+            &manager,
+            &CancellationToken::new(),
+        ).await;
+        assert!(result.is_ok(), "normal GET fallback should succeed: {result:?}");
+        server.join().expect("local HTTP server completed");
+        assert_eq!(
+            std::fs::read(&target).expect("read completed HTTP file"),
+            b"ordinary GET works without byte ranges"
+        );
+        assert_eq!(target.file_name().and_then(|value| value.to_str()), Some("range-free.bin"));
+        std::fs::remove_dir_all(root).expect("remove test directory");
     }
 
     #[test]
