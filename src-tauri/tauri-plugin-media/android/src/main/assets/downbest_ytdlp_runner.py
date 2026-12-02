@@ -98,10 +98,23 @@ def _available_impersonate_targets() -> list[tuple[Any, str]]:
 
 
 def _select_impersonate_target(client: str) -> Any | None:
-    for target, handler in _available_impersonate_targets():
-        if handler == "curl_cffi" and getattr(target, "client", None) == client:
-            return target
-    return None
+    targets = [
+        target for target, handler in _available_impersonate_targets()
+        if handler == "curl_cffi"
+    ]
+    selected = next(
+        (target for target in targets if getattr(target, "client", None) == client),
+        None,
+    )
+    # Keep Facebook's preferred Firefox fingerprint when available. If an
+    # Android curl-cffi build only exposes Chrome, use that supported target
+    # rather than silently dropping impersonation entirely.
+    if selected is None and client == "firefox":
+        selected = next(
+            (target for target in targets if getattr(target, "client", None) == "chrome"),
+            None,
+        )
+    return selected
 
 
 def _with_compatible_format_fallback(selector: str) -> str:
