@@ -462,13 +462,15 @@ fn view_of(record: &DownloadRecord) -> DownloadView {
     let downloaded = record.downloaded.load(Ordering::Relaxed);
     let calculated = record.total.filter(|n| *n > 0)
         .map(|n| (downloaded as f64 / n as f64 * 100.0).clamp(0.0, 100.0)).unwrap_or(0.0);
-    // yt-dlp reports progress per selected stream. For separate video/audio
-    // downloads, one stream can reach 100% while the other is still transferring
-    // or FFmpeg is still merging. Reserve 100% for the verified Completed state.
+    // Keep a small completion gap for active YouTube jobs so a finished
+    // video-only stream cannot make the full item look complete while its audio
+    // stream or final file verification is still running. YouTube can use nearly
+    // the full visual scale; other extractors retain the conservative 92% cap.
+    let active_ceiling = if is_youtube_url(&record.url) { 99.0 } else { 92.0 };
     let progress = if record.status == "Completed" {
         100.0
     } else {
-        record.progress_override.unwrap_or(calculated).clamp(0.0, 92.0)
+        record.progress_override.unwrap_or(calculated).clamp(0.0, active_ceiling)
     };
     DownloadView {
         id: record.id.clone(), url: record.url.clone(), file_name: record.file_name.clone(),
@@ -1235,6 +1237,17 @@ fn media_impersonation_target(raw_url: &str) -> &'static str {
     } else {
         "chrome"
     }
+}
+
+fn is_youtube_url(raw: &str) -> bool {
+    let Ok(url) = Url::parse(raw) else { return false; };
+    let host = url.host_str().unwrap_or_default().trim_start_matches("www.")
+        .trim_start_matches("m.").to_ascii_lowercase();
+    host == "youtube.com"
+        || host.ends_with(".youtube.com")
+        || host == "youtu.be"
+        || host == "youtube-nocookie.com"
+        || host.ends_with(".youtube-nocookie.com")
 }
 
 fn download_identity_key(url: &Url) -> String {
@@ -3302,6 +3315,23 @@ mod lite_mode_tests {
         let records = manager.records.lock().expect("lock queue");
         let completed = records.get("yt-dlp-stream-finish").expect("completed media job");
         assert_eq!(super::view_of(completed).progress, 100.0);
+    }
+
+    #[test]
+    fn youtube_progress_uses_nearly_full_scale_until_verified_completion() {
+        let mut record = queued_record("youtube-full-scale");
+        record.url = "https://www.youtube.com/watch?v=progress-test".into();
+        record.status = "Downloading".into();
+        record.progress_override = Some(97.5);
+        let active = super::view_of(&record);
+        assert_eq!(active.progress, 97.5);
+
+        record.url = "https://example.com/video".into();
+        assert_eq!(super::view_of(&record).progress, 92.0);
+
+        record.url = "https://youtu.be/progress-test".into();
+        record.status = "Completed".into();
+        assert_eq!(super::view_of(&record).progress, 100.0);
     }
 
     #[test]
