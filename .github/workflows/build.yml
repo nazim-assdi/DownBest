@@ -76,6 +76,27 @@ jobs:
               raise SystemExit("Non-ARM64 Android ABI filters remain configured.")
           gradle.write_text(content)
           print("Android compileSdk/targetSdk API 36; JNI legacy packaging enabled; ABI: arm64-v8a")
+          manifest = Path("src-tauri/gen/android/app/src/main/AndroidManifest.xml")
+          xml = manifest.read_text()
+          if 'android.intent.action.SEND' not in xml:
+              marker = "</activity>"
+              if marker not in xml:
+                  raise SystemExit("Could not find the Android main activity to add share intent filters")
+              filters = """
+                  <intent-filter>
+                      <action android:name="android.intent.action.SEND" />
+                      <category android:name="android.intent.category.DEFAULT" />
+                      <data android:mimeType="text/*" />
+                  </intent-filter>
+                  <intent-filter>
+                      <action android:name="android.intent.action.SEND_MULTIPLE" />
+                      <category android:name="android.intent.category.DEFAULT" />
+                      <data android:mimeType="text/*" />
+                  </intent-filter>
+              """
+              xml = xml.replace(marker, filters + "\\n        " + marker, 1)
+              manifest.write_text(xml)
+          print("Android text share intents enabled (SEND and SEND_MULTIPLE)")
           PY
       - name: Prepare Android JavaScript runtime (QuickJS)
         shell: bash
