@@ -76,6 +76,36 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     private val activeDownloads = ConcurrentHashMap<String, Future<*>>()
+    private val sharedTextLock = Any()
+    private var pendingSharedText: String? = null
+
+    override fun load(webView: android.webkit.WebView) {
+        synchronized(sharedTextLock) { pendingSharedText = extractSharedText(activity.intent) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        val shared = extractSharedText(intent) ?: return
+        synchronized(sharedTextLock) { pendingSharedText = shared }
+        val payload = JSObject()
+        payload.put("text", shared)
+        trigger("share", payload)
+    }
+
+    private fun extractSharedText(intent: Intent?): String? {
+        if (intent == null || intent.action != Intent.ACTION_SEND) return null
+        val shared = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim()
+            ?: intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim()
+        return shared?.takeIf { it.isNotBlank() }
+    }
+
+    @Command
+    fun consumeSharedText(invoke: Invoke) {
+        val result = JSObject()
+        val shared = synchronized(sharedTextLock) { pendingSharedText.also { pendingSharedText = null } }
+        result.put("text", shared ?: "")
+        invoke.resolve(result)
+    }
+
     private val mediaExecutor = Executors.newCachedThreadPool()
     private val pythonRuntimeLock = Any()
     @Volatile private var pythonRunnerReady = false
