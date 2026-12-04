@@ -1014,6 +1014,32 @@ document.addEventListener("visibilitychange", () => {
   } else scheduleRefresh(2500);
 });
 
+
+async function acceptSharedText(raw: string) {
+  const urls = [...new Set((raw.match(/https?:\/\/[^\s<>"']+/gi) || [])
+    .map(value => value.replace(/[),.;]+$/, "")))];
+  if (!urls.length) {
+    toast("The shared item did not contain a downloadable link.", true);
+    return;
+  }
+  const input = document.querySelector<HTMLTextAreaElement>("#urls")!;
+  const existing = input.value.split(/\r?\n/).map(value => value.trim()).filter(Boolean);
+  input.value = [...new Set([...existing, ...urls])].join("\n");
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  toast(urls.length === 1 ? "Shared link received · adding to downloads…" : urls.length + " shared links received · adding…");
+  scheduleAutoProcess(120);
+}
+void addPluginListener<{ text?: string }>("media", "share", event => {
+  if (event.text) void acceptSharedText(event.text);
+}).then(async () => {
+  try {
+    const initial = await invoke<{ text?: string }>("plugin:media|consumeSharedText");
+    if (initial.text) await acceptSharedText(initial.text);
+  } catch {
+    // Desktop builds and older Android builds do not provide the share receiver.
+  }
+}).catch(() => {});
+
 void Promise.all([
   refreshDownloads(),
   invoke<string>("default_save_location").then(location => {
