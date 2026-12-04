@@ -94,7 +94,7 @@ jobs:
                       <data android:mimeType="text/*" />
                   </intent-filter>
               """
-              xml = xml.replace(marker, filters + "\\n        " + marker, 1)
+              xml = xml.replace(marker, filters + "\n        " + marker, 1)
               manifest.write_text(xml)
           print("Android text share intents enabled (SEND and SEND_MULTIPLE)")
           PY
