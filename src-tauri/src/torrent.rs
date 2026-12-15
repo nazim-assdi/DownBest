@@ -95,6 +95,11 @@ fn read_export_error(folder: &Path) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
+fn torrent_data_is_complete(handle: &librqbit::ManagedTorrent) -> bool {
+    let stats = handle.stats();
+    stats.finished || (stats.total_bytes > 0 && stats.progress_bytes >= stats.total_bytes)
+}
+
 #[cfg(target_os = "android")]
 fn start_export_monitor(
     app: AppHandle,
@@ -110,7 +115,7 @@ fn start_export_monitor(
                 torrents.map(|(id, handle)| (id, handle.clone())).collect::<Vec<_>>()
             });
             for (id, handle) in handles {
-                if !handle.stats().finished {
+                if !torrent_data_is_complete(&handle) {
                     continue;
                 }
                 let folder = handle.output_folder().to_path_buf();
@@ -137,7 +142,7 @@ fn schedule_torrent_export(
     export_in_flight: Arc<StdMutex<HashSet<usize>>>,
     export_errors: Arc<StdMutex<HashMap<usize, String>>>,
 ) {
-    if !handle.stats().finished {
+    if !torrent_data_is_complete(&handle) {
         return;
     }
     let folder = handle.output_folder().to_path_buf();
