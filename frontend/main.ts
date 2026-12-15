@@ -22,6 +22,7 @@ type Download = {
 type MediaEntry = { id: string; title: string; url: string; thumbnail: string | null; duration: number | null; playlistIndex: number | null };
 type MediaAnalysis = { title: string; url: string; extractor: string; uploader: string | null; thumbnail: string | null; duration: number | null; isPlaylist: boolean; entryCount: number; entries: MediaEntry[]; formats?: MediaFormat[] };
 type MediaFormat = { formatId: string; ext: string; resolution: string; width: number | null; height: number | null; fps: number | null; filesize: number | null; formatNote: string | null; vcodec: string; acodec: string; isVideo: boolean; isAudio: boolean };
+type TorrentView = { id: string; name: string; status: string; progress: number; downloaded_bytes: number; total_bytes: number; uploaded_bytes: number; download_speed: string; upload_speed: string; output_folder: string; error: string | null };
 
 const root = document.querySelector<HTMLDivElement>("#app")!;
 // Keep the app UI in English; prevent the host browser/WebView from auto-translating labels and icons.
@@ -29,6 +30,9 @@ root.setAttribute("translate", "no");
 root.classList.add("notranslate");
 let downloads: Download[] = [];
 let desktopFileActions = false;
+let torrentPageActive = false;
+let torrents: TorrentView[] = [];
+let torrentPollTimer: number | undefined;
 let filter = "all";
 let busy = false;
 let pollTimer: number | undefined;
@@ -93,7 +97,7 @@ root.innerHTML = [
   '<div class="sidebar-profile" aria-label="NTech developer"><div class="sidebar-profile-mark">N</div><div class="sidebar-profile-copy"><small>Developed by <b>NTech</b></small></div></div>',
   '</aside>',
   '<main class="main">',
-  '<header><h1>Downloads</h1><div class="right-head"><button id="appearance" class="appearance-button" type="button" title="Appearance" aria-expanded="false">' + icons.settings + '<span>Appearance</span></button><button id="refresh" class="refresh-button" title="Refresh">' + icons.refresh + '</button></div></header>',
+  '<header><h1 id="page-title">Downloads</h1><div class="right-head"><button id="torrent-toggle" class="torrent-toggle" type="button" aria-pressed="false">Torrent</button><button id="appearance" class="appearance-button" type="button" title="Appearance" aria-expanded="false">' + icons.settings + '<span>Appearance</span></button><button id="refresh" class="refresh-button" title="Refresh">' + icons.refresh + '</button></div></header>',
   '<section id="appearance-panel" class="appearance-panel" hidden aria-label="Appearance settings"><div class="appearance-heading"><div><h2>Appearance</h2></div><button id="close-appearance" class="close-appearance" type="button" aria-label="Close appearance settings">×</button></div><div class="theme-options"><button class="theme-option" type="button" data-theme-choice="eye" aria-pressed="true"><span class="theme-preview preview-eye"><i></i><b></b><em></em></span><span><b>Eye comfort</b></span><span class="theme-check">✓</span></button><button class="theme-option" type="button" data-theme-choice="dark" aria-pressed="false"><span class="theme-preview preview-dark"><i></i><b></b><em></em></span><span><b>Dark</b></span><span class="theme-check">✓</span></button><button class="theme-option" type="button" data-theme-choice="light" aria-pressed="false"><span class="theme-preview preview-light"><i></i><b></b><em></em></span><span><b>Light</b></span><span class="theme-check">✓</span></button></div><div class="comfort-controls"><label class="toggle-row"><span><b>Larger text</b></span><input id="large-text" type="checkbox"><i></i></label></div><section class="support-work" aria-label="Support Our Work"><div class="support-work-heading"><span class="support-work-icon">♥</span><div><h3>Support Our Work</h3><p>Help us keep this project moving forward. You can send contributions via:</p></div></div><div class="support-payment"><span>bKash</span><b>+8801602859957</b><small>Personal</small><button type="button" data-copy-payment="+8801602859957" aria-label="Copy bKash number">Copy</button></div><div class="support-payment"><span>DBBL (Ibrahimpur Branch)</span><b>3001030620034</b><small>Md. Nazimuddin</small><button type="button" data-copy-payment="3001030620034" aria-label="Copy DBBL account number">Copy</button></div><p class="support-thanks">Thank you for your support!</p></section></section>',  '<section class="panel composer"><div class="section-top"><h2>Add links</h2></div>',
   '<div id="download-form"><div class="url-label-row"><label for="urls">LINKS</label><span id="url-count">0</span></div><div class="urlbox"><span>' + icons.link + '</span><textarea id="urls" rows="3" placeholder="Paste links here, one per line…"></textarea></div><div class="auto-detect-hint" id="auto-status-wrap" hidden><i></i><span id="auto-status"></span></div><div class="cookie-tools"><button id="import-site-cookies" class="cookie-button" type="button">Import site cookies</button><span id="cookie-status">Optional · needed when a supported site requires sign-in</span><button id="clear-site-cookies" class="cookie-clear" type="button" hidden>Clear</button></div>',
   '<div class="fields">',
@@ -102,6 +106,7 @@ root.innerHTML = [
   '</div></section>',
   '<section id="media-library" class="media-library" hidden><div class="media-library-top"><h2 id="media-title">Media</h2><button id="close-media-library" class="media-close" type="button" aria-label="Close media library">×</button></div><div id="media-error" class="media-error" hidden></div><div class="media-preview-row"><div id="media-preview-thumb" class="media-preview-thumb"><span>▶</span></div><div class="media-preview-caption"><b id="media-preview-title">Select items</b><small>Choose format and resolution on each item.</small></div></div><div class="media-library-controls"><div class="media-select-tools"><span id="media-entry-count">0 items</span><button id="select-all-media" type="button">Select all</button><button id="clear-all-media" type="button">Clear</button></div></div><div id="media-entry-list" class="media-entry-list"></div><div class="media-library-bottom"><span id="media-selection-summary">0 selected</span><button id="download-selected-media" class="primary-button" type="button" disabled>Download selected</button></div></section>',
 
+  '<section id="torrent-panel" class="panel torrent-panel" hidden><div class="section-top torrent-section-top"><div><h2>Torrent downloads</h2><p>Use a magnet link, a .torrent URL, or choose a .torrent file.</p></div><span class="torrent-engine-chip">BITTORRENT</span></div><div class="torrent-entry-grid"><div class="torrent-source-field"><label for="torrent-source">MAGNET LINK / .TORRENT URL</label><input id="torrent-source" type="text" spellcheck="false" placeholder="magnet:?xt=urn:btih:… or https://example.com/file.torrent"></div><div class="torrent-file-field"><label for="torrent-file">TORRENT FILE</label><input id="torrent-file" type="file" accept=".torrent,application/x-bittorrent"></div></div><div class="torrent-entry-foot"><label class="torrent-seed-option"><input id="torrent-seed" type="checkbox" checked><span><b>Keep seeding after download</b><small>Turn off to pause automatically when all files are complete.</small></span></label><button id="add-torrent" class="primary-button" type="button">Start torrent</button></div><p class="torrent-save-note">Desktop uses the current Save To folder. Android keeps torrent data in app storage so seeding can continue.</p><div id="torrent-error" class="torrent-error" hidden></div><div class="torrent-list-heading"><h3>Active torrents</h3><button id="torrent-refresh" class="torrent-refresh" type="button">Refresh</button></div><div id="torrent-list" class="torrent-list"><div class="torrent-empty">No torrents added yet.</div></div></section>',
   '<section class="queue"><div class="queue-head"><h2>Queue <i id="queue-count">0</i></h2><button id="clear" class="clear-button" type="button">Clear finished</button></div>',
   '<div class="queue-toolbar"><div class="filter-tabs"><button type="button" class="filter active" data-filter="all">All <span id="count-all">0</span></button><button type="button" class="filter" data-filter="active">Active <span id="count-active">0</span></button><button type="button" class="filter" data-filter="completed">Completed <span id="count-completed">0</span></button><button type="button" class="filter" data-filter="failed">Failed <span id="count-failed">0</span></button></div><div class="searchbox">' + icons.search + '<input id="download-search" type="search" placeholder="Search downloads"></div></div>',
   '<div id="download-list" class="download-list"></div></section>',
@@ -319,6 +324,131 @@ async function refreshDownloads() {
     // The queue will refresh again automatically while the app is open.
   }
 }
+type TorrentAction = "pause_torrent" | "resume_torrent";
+
+function renderTorrents() {
+  const list = document.querySelector<HTMLDivElement>("#torrent-list");
+  if (!list) return;
+  if (!torrents.length) {
+    list.innerHTML = '<div class="torrent-empty">No torrents added yet. Add a magnet link or a .torrent file above.</div>';
+    return;
+  }
+  list.innerHTML = torrents.map(item => {
+    const percent = Math.max(0, Math.min(100, Number.isFinite(item.progress) ? item.progress : 0));
+    const complete = item.status === "Seeding" || percent >= 100;
+    const paused = item.status === "Paused";
+    const statusClass = paused ? "paused" : item.status === "Failed" ? "failed" : complete ? "seeding" : "running";
+    const progressLabel = complete ? "100%" : percent.toFixed(1) + "%";
+    const action = paused
+      ? '<button type="button" data-torrent-resume="' + safe(item.id) + '">Resume</button>'
+      : item.status === "Failed" ? '<span class="torrent-action-disabled">Unavailable</span>'
+      : '<button type="button" data-torrent-pause="' + safe(item.id) + '">Pause</button>';
+    const detail = item.error
+      ? '<div class="torrent-item-error">' + safe(item.error) + '</div>' : "";
+    return '<article class="torrent-card ' + statusClass + '">' +
+      '<div class="torrent-card-top"><div class="torrent-card-title"><span class="torrent-file-mark">⇩</span><div><b title="' + safe(item.name) + '">' + safe(item.name) + '</b><small>' + safe(item.status) + '</small></div></div><span class="torrent-percent">' + progressLabel + '</span></div>' +
+      detail +
+      '<div class="torrent-progress-track"><i style="width:' + percent.toFixed(2) + '%"></i></div>' +
+      '<div class="torrent-metrics"><div><span>DOWNLOADED</span><b>' + safe(bytes(item.downloaded_bytes)) + ' / ' + safe(bytes(item.total_bytes)) + '</b></div><div><span>DOWNLOAD</span><b>' + safe(item.download_speed || "0 B/s") + '</b></div><div><span>UPLOAD</span><b>' + safe(item.upload_speed || "0 B/s") + '</b></div><div><span>UPLOADED</span><b>' + safe(bytes(item.uploaded_bytes)) + '</b></div></div>' +
+      '<div class="torrent-card-foot"><span title="' + safe(item.output_folder) + '">' + safe(item.output_folder) + '</span><div class="torrent-card-actions">' + action + '</div></div>' +
+      '</article>';
+  }).join("");
+}
+
+async function refreshTorrents() {
+  const error = document.querySelector<HTMLElement>("#torrent-error");
+  try {
+    torrents = await invoke<TorrentView[]>("get_torrents");
+    if (error) { error.hidden = true; error.textContent = ""; }
+    renderTorrents();
+  } catch (problem) {
+    if (error) {
+      error.hidden = false;
+      error.textContent = "Torrent engine unavailable: " + String(problem);
+    }
+  }
+}
+function scheduleTorrentRefresh() {
+  if (torrentPollTimer !== undefined) window.clearTimeout(torrentPollTimer);
+  if (!torrentPageActive) { torrentPollTimer = undefined; return; }
+  torrentPollTimer = window.setTimeout(async () => {
+    await refreshTorrents();
+    scheduleTorrentRefresh();
+  }, document.hidden ? 3500 : 1200);
+}
+function setTorrentPage(open: boolean) {
+  torrentPageActive = open;
+  document.querySelector<HTMLElement>(".composer")!.hidden = open;
+  document.querySelector<HTMLElement>(".queue")!.hidden = open;
+  document.querySelector<HTMLElement>("#media-library")!.hidden = open || !mediaAnalysis;
+  document.querySelector<HTMLElement>("#torrent-panel")!.hidden = !open;
+  document.querySelector<HTMLElement>("#page-title")!.textContent = open ? "Torrent" : "Downloads";
+  const toggle = document.querySelector<HTMLButtonElement>("#torrent-toggle")!;
+  toggle.textContent = open ? "Downloads" : "Torrent";
+  toggle.setAttribute("aria-pressed", String(open));
+  toggle.classList.toggle("active", open);
+  if (open) {
+    void refreshTorrents();
+    scheduleTorrentRefresh();
+  } else if (torrentPollTimer !== undefined) {
+    window.clearTimeout(torrentPollTimer);
+    torrentPollTimer = undefined;
+  }
+}
+document.querySelector<HTMLButtonElement>("#torrent-toggle")!.addEventListener("click", () => {
+  setTorrentPage(!torrentPageActive);
+});
+document.querySelector<HTMLButtonElement>("#torrent-refresh")!.addEventListener("click", () => void refreshTorrents());
+document.querySelector<HTMLButtonElement>("#add-torrent")!.addEventListener("click", async () => {
+  const button = document.querySelector<HTMLButtonElement>("#add-torrent")!;
+  const sourceInput = document.querySelector<HTMLInputElement>("#torrent-source")!;
+  const fileInput = document.querySelector<HTMLInputElement>("#torrent-file")!;
+  const seedInput = document.querySelector<HTMLInputElement>("#torrent-seed")!;
+  const source = sourceInput.value.trim();
+  const file = fileInput.files?.[0] || null;
+  if (!source && !file) { toast("Add a magnet link or choose a .torrent file.", true); return; }
+  if (source && file) { toast("Use either a link or a .torrent file, not both.", true); return; }
+  if (file && file.size > 10 * 1024 * 1024) { toast("The .torrent file is too large (maximum 10 MiB).", true); return; }
+  button.disabled = true;
+  button.textContent = "Adding…";
+  try {
+    const fileBytes = file ? Array.from(new Uint8Array(await file.arrayBuffer())) : null;
+    const destination = desktopFileActions
+      ? document.querySelector<HTMLInputElement>("#destination")!.value.trim() || null
+      : null;
+    await invoke<string>("torrent_add", {
+      source: source || null,
+      fileBytes,
+      destination,
+      keepSeeding: seedInput.checked
+    });
+    sourceInput.value = "";
+    fileInput.value = "";
+    await refreshTorrents();
+    toast("Torrent added to the queue.");
+  } catch (problem) {
+    toast(String(problem), true);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Start torrent";
+  }
+});
+document.querySelector<HTMLDivElement>("#torrent-list")!.addEventListener("click", async event => {
+  const target = event.target as HTMLElement;
+  const pause = target.closest<HTMLButtonElement>("[data-torrent-pause]");
+  const resume = target.closest<HTMLButtonElement>("[data-torrent-resume]");
+  const id = pause?.dataset.torrentPause || resume?.dataset.torrentResume;
+  if (!id) return;
+  const action: TorrentAction = pause ? "pause_torrent" : "resume_torrent";
+  try {
+    await invoke(action, { id });
+    await refreshTorrents();
+    toast(pause ? "Torrent paused · seeding stopped." : "Torrent resumed.");
+  } catch (problem) {
+    toast(String(problem), true);
+  }
+});
+
 function scheduleRefresh(delay?: number) {
   if (pollTimer !== undefined) window.clearTimeout(pollTimer);
   pollTimer = window.setTimeout(async () => {
