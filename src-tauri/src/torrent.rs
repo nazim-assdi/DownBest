@@ -228,9 +228,18 @@ pub struct TorrentView {
 
 fn find_torrent(session: &Arc<Session>, id: usize) -> Result<Arc<librqbit::ManagedTorrent>, String> {
     session.with_torrents(|torrents| {
-        torrents.find(|(torrent_id, _)| *torrent_id == id)
-            .map(|(_, handle)| handle.clone())
-    }).ok_or_else(|| "Torrent was not found in the active session.".to_string())
+        // with_torrents exposes a trait-object iterator, whose extension
+        // methods requiring Sized (including Iterator::find) are unavailable.
+        // Advance it directly and clone the matching managed handle.
+        loop {
+            match torrents.next() {
+                Some((torrent_id, handle)) if torrent_id == id => break Some(handle.clone()),
+                Some(_) => continue,
+                None => break None,
+            }
+        }
+    })
+    .ok_or_else(|| "Torrent was not found in the active session.".to_string())
 }
 
 #[tauri::command]
