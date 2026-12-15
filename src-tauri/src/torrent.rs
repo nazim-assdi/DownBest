@@ -2,16 +2,26 @@ use librqbit::{
     AddTorrent, AddTorrentOptions, Session, SessionOptions, SessionPersistenceConfig,
     TorrentStatsState,
 };
-use serde::Serialize;
-use std::{path::PathBuf, sync::Arc};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex as StdMutex},
+};
 use tauri::{AppHandle, Manager, State};
 use tokio::sync::Mutex;
+#[cfg(target_os = "android")]
+use tauri_plugin_media::{MediaExt, MediaPublishTorrentRequest, MediaPublishTorrentResult};
 
 const MAX_TORRENT_FILE_BYTES: usize = 10 * 1024 * 1024;
 
 #[derive(Default)]
 pub struct TorrentManager {
     session: Arc<Mutex<Option<Arc<Session>>>>,
+    #[cfg(target_os = "android")]
+    export_in_flight: Arc<StdMutex<HashSet<usize>>>,
+    #[cfg(target_os = "android")]
+    export_errors: Arc<StdMutex<HashMap<usize, String>>>,
 }
 
 impl TorrentManager {
@@ -46,8 +56,147 @@ impl TorrentManager {
         let session = Session::new_with_opts(output_dir, options).await
             .map_err(|error| format!("Could not start the torrent engine: {error}"))?;
         *slot = Some(session.clone());
+        drop(slot);
+        #[cfg(target_os = "android")]
+        start_export_monitor(
+            app.clone(),
+            session.clone(),
+            self.export_in_flight.clone(),
+            self.export_errors.clone(),
+        );
         Ok(session)
     }
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct TorrentExportReceipt {
+    folder_path: String,
+    file_count: u64,
+    total_bytes: u64,
+}
+
+fn export_receipt_path(folder: &Path) -> PathBuf {
+    folder.join(".downbest-public-export.json")
+}
+
+fn export_error_path(folder: &Path) -> PathBuf {
+    folder.join(".downbest-public-export-error.txt")
+}
+
+fn read_export_receipt(folder: &Path) -> Option<TorrentExportReceipt> {
+    let contents = std::fs::read(export_receipt_path(folder)).ok()?;
+    serde_json::from_slice(&contents).ok()
+}
+
+fn read_export_error(folder: &Path) -> Option<String> {
+    std::fs::read_to_string(export_error_path(folder)).ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+#[cfg(target_os = "android")]
+fn start_export_monitor(
+    app: AppHandle,
+    session: Arc<Session>,
+    export_in_flight: Arc<StdMutex<HashSet<usize>>>,
+    export_errors: Arc<StdMutex<HashMap<usize, String>>>,
+) {
+    tauri::async_runtime::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(2));
+        loop {
+            interval.tick().await;
+            let handles = session.with_torrents(|torrents| {
+                torrents.map(|(id, handle)| (id, handle.clone())).collect::<Vec<_>>()
+            });
+            for (id, handle) in handles {
+                if !handle.stats().finished {
+                    continue;
+                }
+                let folder = handle.output_folder().to_path_buf();
+                if read_export_receipt(&folder).is_some() || read_export_error(&folder).is_some() {
+                    continue;
+                }
+                schedule_torrent_export(
+                    app.clone(),
+                    id,
+                    handle,
+                    export_in_flight.clone(),
+                    export_errors.clone(),
+                );
+            }
+        }
+    });
+}
+
+#[cfg(target_os = "android")]
+fn schedule_torrent_export(
+    app: AppHandle,
+    id: usize,
+    handle: Arc<librqbit::ManagedTorrent>,
+    export_in_flight: Arc<StdMutex<HashSet<usize>>>,
+    export_errors: Arc<StdMutex<HashMap<usize, String>>>,
+) {
+    if !handle.stats().finished {
+        return;
+    }
+    let folder = handle.output_folder().to_path_buf();
+    if read_export_receipt(&folder).is_some() {
+        return;
+    }
+    if let Ok(mut active) = export_in_flight.lock() {
+        if !active.insert(id) {
+            return;
+        }
+    } else {
+        return;
+    }
+
+    tauri::async_runtime::spawn(async move {
+        let torrent_name = handle.name().unwrap_or_else(|| format!("Torrent {id}"));
+        let folder_for_plugin = folder.to_string_lossy().into_owned();
+        let result = tokio::task::spawn_blocking(move || {
+            app.media().publish_torrent_folder(MediaPublishTorrentRequest {
+                folder_path: folder_for_plugin,
+                torrent_name,
+            })
+        }).await;
+
+        let export_result: Result<MediaPublishTorrentResult, String> = match result {
+            Ok(Ok(value)) => Ok(value),
+            Ok(Err(error)) => Err(format!("Android Downloads export failed: {error}")),
+            Err(error) => Err(format!("Torrent export worker failed: {error}")),
+        };
+
+        match export_result {
+            Ok(value) => {
+                let receipt = TorrentExportReceipt {
+                    folder_path: value.folder_path,
+                    file_count: value.file_count,
+                    total_bytes: value.total_bytes,
+                };
+                if let Ok(bytes) = serde_json::to_vec(&receipt) {
+                    let target = export_receipt_path(&folder);
+                    let temporary = target.with_extension("json.tmp");
+                    if std::fs::write(&temporary, bytes).is_ok() {
+                        let _ = std::fs::rename(&temporary, &target);
+                    }
+                }
+                let _ = std::fs::remove_file(export_error_path(&folder));
+                if let Ok(mut errors) = export_errors.lock() {
+                    errors.remove(&id);
+                }
+            }
+            Err(error) => {
+                let _ = std::fs::write(export_error_path(&folder), &error);
+                if let Ok(mut errors) = export_errors.lock() {
+                    errors.insert(id, error);
+                }
+            }
+        }
+        if let Ok(mut active) = export_in_flight.lock() {
+            active.remove(&id);
+        }
+    });
 }
 
 #[derive(Serialize)]
@@ -63,6 +212,10 @@ pub struct TorrentView {
     upload_speed: String,
     output_folder: String,
     error: Option<String>,
+    public_export_required: bool,
+    public_exported: bool,
+    public_export_folder: Option<String>,
+    public_export_error: Option<String>,
 }
 
 fn find_torrent(session: &Arc<Session>, id: usize) -> Result<Arc<librqbit::ManagedTorrent>, String> {
@@ -114,7 +267,7 @@ pub async fn torrent_add(
         .map_err(|error| format!("Could not locate DownBest storage: {error}"))?;
 
     #[cfg(target_os = "android")]
-    let output_dir = app_data.join("Torrent Downloads");
+    let output_dir = app_data.join("Torrent Downloads").join(format!("torrent-{}", uuid::Uuid::new_v4().simple()));
     #[cfg(not(target_os = "android"))]
     let output_dir = destination.as_deref()
         .filter(|value| !value.trim().is_empty())
@@ -184,6 +337,13 @@ pub async fn get_torrents(
                 upload_speed: live.map(|value| value.upload_speed.to_string()).unwrap_or_else(|| "0 B/s".into()),
                 output_folder: handle.output_folder().display().to_string(),
                 error: stats.error,
+                #[cfg(target_os = "android")]
+                public_export_required: true,
+                #[cfg(not(target_os = "android"))]
+                public_export_required: false,
+                public_exported: read_export_receipt(handle.output_folder()).is_some(),
+                public_export_folder: read_export_receipt(handle.output_folder()).map(|receipt| receipt.folder_path),
+                public_export_error: read_export_error(handle.output_folder()),
             }
         }).collect::<Vec<_>>()
     });
@@ -203,6 +363,45 @@ pub async fn pause_torrent(
     let handle = find_torrent(&session, torrent_id)?;
     session.pause(&handle).await
         .map_err(|error| format!("Could not pause torrent: {error}"))
+}
+
+#[tauri::command]
+pub async fn retry_torrent_export(
+    app: AppHandle,
+    manager: State<'_, TorrentManager>,
+    id: String,
+) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        let torrent_id = id.parse::<usize>()
+            .map_err(|_| "Invalid torrent identifier.".to_string())?;
+        let session = manager.session(&app).await?;
+        let handle = find_torrent(&session, torrent_id)?;
+        if !handle.stats().finished {
+            return Err("Torrent export becomes available after the download finishes.".into());
+        }
+        let folder = handle.output_folder().to_path_buf();
+        if read_export_receipt(&folder).is_some() {
+            return Ok(());
+        }
+        let _ = std::fs::remove_file(export_error_path(&folder));
+        if let Ok(mut errors) = manager.export_errors.lock() {
+            errors.remove(&torrent_id);
+        }
+        schedule_torrent_export(
+            app,
+            torrent_id,
+            handle,
+            manager.export_in_flight.clone(),
+            manager.export_errors.clone(),
+        );
+        Ok(())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, manager, id);
+        Err("Public Downloads export is only used by Android builds.".into())
+    }
 }
 
 #[tauri::command]
