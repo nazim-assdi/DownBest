@@ -1462,6 +1462,16 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 .torrent-card.paused .torrent-file-mark{background:#ceab5f14;color:#d9c083;border-color:#ceab5f28}
 .torrent-card.failed .torrent-file-mark{background:#de88761a;color:#e5a091;border-color:#de88762e}
 .torrent-card.seeding .torrent-file-mark{background:#65dfca16;color:#84e3d4;border-color:#65dfca2a}
+.torrent-card.pending .torrent-file-mark{background:#91a8ff12;color:#aabaff;border-color:#91a8ff32}
+.torrent-card.pending .torrent-percent{color:#aabaff;font-size:10px}
+.torrent-pending-state{font-size:9px;color:#91a8ff;white-space:nowrap}
+.torrent-metadata-message{padding:10px 12px;border:1px solid #91a8ff20;border-radius:8px;background:#91a8ff09;color:#9aaed0;font-size:9px;line-height:1.5}
+:root[data-theme="eye"] .torrent-card.pending .torrent-file-mark{background:#b5c99a14;color:#c0d6a9;border-color:#b5c99a30}
+:root[data-theme="eye"] .torrent-pending-state{color:#c0d6a9}
+:root[data-theme="eye"] .torrent-metadata-message{background:#b5c99a0a;border-color:#b5c99a25;color:#b5c7a4}
+:root[data-theme="light"] .torrent-card.pending .torrent-file-mark{background:#e5ebfc;color:#5576bd;border-color:#aabbe5}
+:root[data-theme="light"] .torrent-pending-state{color:#5576bd}
+:root[data-theme="light"] .torrent-metadata-message{background:#edf1fa;border-color:#c6d0e8;color:#576988}
 .torrent-item-error{margin-top:10px}
 :root[data-theme="eye"] .torrent-card{background:linear-gradient(135deg,#202a20,#1a231b);border-color:#aab69527}
 :root[data-theme="eye"] .torrent-entry-grid input{background:#202820;color:#e6e8d8;border-color:#aab69538}
