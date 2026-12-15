@@ -395,6 +395,7 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
                 )
                 result.put("fileCount", publishedCount)
                 result.put("totalBytes", totalBytes)
+                result.put("isPublic", Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
                 invoke.resolve(result)
             } catch (error: Exception) {
                 invoke.reject(error.message ?: "Could not export the completed torrent to Downloads.")
