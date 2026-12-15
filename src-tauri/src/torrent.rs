@@ -4,10 +4,12 @@ use librqbit::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex as StdMutex},
 };
+#[cfg(target_os = "android")]
+use std::collections::HashSet;
 use tauri::{AppHandle, Manager, State};
 use tokio::sync::Mutex;
 #[cfg(target_os = "android")]
@@ -18,6 +20,7 @@ const MAX_TORRENT_FILE_BYTES: usize = 10 * 1024 * 1024;
 #[derive(Default)]
 pub struct TorrentManager {
     session: Arc<Mutex<Option<Arc<Session>>>>,
+    pending_adds: Arc<StdMutex<HashMap<String, TorrentView>>>,
     #[cfg(target_os = "android")]
     export_in_flight: Arc<StdMutex<HashSet<usize>>>,
     #[cfg(target_os = "android")]
@@ -206,7 +209,7 @@ fn schedule_torrent_export(
     });
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct TorrentView {
     id: String,
     name: String,
@@ -219,6 +222,7 @@ pub struct TorrentView {
     upload_speed: String,
     output_folder: String,
     error: Option<String>,
+    pending_add: bool,
     public_export_required: bool,
     public_exported: bool,
     public_export_folder: Option<String>,
@@ -273,7 +277,7 @@ pub async fn torrent_add(
         return Err("Enter one magnet/.torrent URL or choose one .torrent file.".into());
     }
 
-    let add = if has_file {
+    let add: AddTorrent<'static> = if has_file {
         let bytes = file_bytes.unwrap();
         if bytes.len() > MAX_TORRENT_FILE_BYTES {
             return Err("The .torrent file is too large (maximum 10 MiB).".into());
@@ -316,37 +320,113 @@ pub async fn torrent_add(
         output_folder: Some(output_dir.to_string_lossy().into_owned()),
         ..Default::default()
     };
-    let response = session.add_torrent(add, Some(options)).await
-        .map_err(|error| format!("Could not add torrent: {error}"))?;
-    let handle = response.into_handle()
-        .ok_or_else(|| "The torrent metadata was listed but no download was started.".to_string())?;
-    let id = handle.id();
 
-    if keep_seeding == Some(false) {
-        let session_for_wait = session.clone();
-        let handle_for_wait = handle.clone();
-        #[cfg(target_os = "android")]
-        let export_context = (
-            app.clone(),
-            manager.export_in_flight.clone(),
-            manager.export_errors.clone(),
-        );
-        tauri::async_runtime::spawn(async move {
-            if handle_for_wait.wait_until_completed().await.is_ok() {
-                #[cfg(target_os = "android")]
-                schedule_torrent_export(
-                    export_context.0,
-                    id,
-                    handle_for_wait.clone(),
-                    export_context.1,
-                    export_context.2,
-                );
-                let _ = session_for_wait.pause(&handle_for_wait).await;
+    // Keep magnet metadata discovery outside the UI command. librqbit resolves a
+    // magnet by waiting for a peer to provide metadata before it returns a handle.
+    // That wait may otherwise leave the Add button in "Adding…" indefinitely.
+    let pending_id = format!("pending-{}", uuid::Uuid::new_v4().simple());
+    let pending_name = if has_file {
+        "Torrent file".to_string()
+    } else if source.as_deref().unwrap_or_default().trim_start().to_ascii_lowercase().starts_with("magnet:") {
+        "Magnet torrent".to_string()
+    } else {
+        "Torrent URL".to_string()
+    };
+    let pending_view = TorrentView {
+        id: pending_id.clone(),
+        name: pending_name,
+        status: "Fetching metadata".to_string(),
+        progress: 0.0,
+        downloaded_bytes: 0,
+        total_bytes: 0,
+        uploaded_bytes: 0,
+        download_speed: "0 B/s".into(),
+        upload_speed: "0 B/s".into(),
+        output_folder: output_dir.display().to_string(),
+        error: None,
+        pending_add: true,
+        public_export_required: false,
+        public_exported: false,
+        public_export_folder: None,
+        public_export_is_public: false,
+        public_export_error: None,
+    };
+    manager.pending_adds.lock()
+        .map_err(|_| "Torrent queue is unavailable.".to_string())?
+        .insert(pending_id.clone(), pending_view);
+
+    let pending_adds = manager.pending_adds.clone();
+    #[cfg(target_os = "android")]
+    let export_in_flight = manager.export_in_flight.clone();
+    #[cfg(target_os = "android")]
+    let export_errors = manager.export_errors.clone();
+
+    tauri::async_runtime::spawn(async move {
+        const METADATA_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
+        let add_result = tokio::time::timeout(
+            METADATA_TIMEOUT,
+            session.add_torrent(add, Some(options)),
+        ).await;
+
+        match add_result {
+            Ok(Ok(response)) => {
+                if let Some(handle) = response.into_handle() {
+                    if let Ok(mut pending) = pending_adds.lock() {
+                        pending.remove(&pending_id);
+                    }
+
+                    if keep_seeding == Some(false) {
+                        let session_for_wait = session.clone();
+                        let handle_for_wait = handle.clone();
+                        #[cfg(target_os = "android")]
+                        let export_context = (
+                            app.clone(),
+                            export_in_flight.clone(),
+                            export_errors.clone(),
+                        );
+                        tauri::async_runtime::spawn(async move {
+                            if handle_for_wait.wait_until_completed().await.is_ok() {
+                                #[cfg(target_os = "android")]
+                                schedule_torrent_export(
+                                    export_context.0,
+                                    handle_for_wait.clone().id(),
+                                    handle_for_wait.clone(),
+                                    export_context.1,
+                                    export_context.2,
+                                );
+                                let _ = session_for_wait.pause(&handle_for_wait).await;
+                            }
+                        });
+                    }
+                } else if let Ok(mut pending) = pending_adds.lock() {
+                    if let Some(item) = pending.get_mut(&pending_id) {
+                        item.status = "Failed".to_string();
+                        item.error = Some("Torrent metadata was received, but the engine did not create a download handle.".to_string());
+                    }
+                }
             }
-        });
-    }
+            Ok(Err(error)) => {
+                if let Ok(mut pending) = pending_adds.lock() {
+                    if let Some(item) = pending.get_mut(&pending_id) {
+                        item.status = "Failed".to_string();
+                        item.error = Some(format!("Could not add torrent: {error}"));
+                    }
+                }
+            }
+            Err(_) => {
+                if let Ok(mut pending) = pending_adds.lock() {
+                    if let Some(item) = pending.get_mut(&pending_id) {
+                        item.status = "Failed".to_string();
+                        item.error = Some(
+                            "No peer returned torrent metadata within 90 seconds. Check the magnet link, internet connection, or trackers, then add it again.".to_string()
+                        );
+                    }
+                }
+            }
+        }
+    });
 
-    Ok(id.to_string())
+    Ok(pending_id)
 }
 
 #[tauri::command]
@@ -384,6 +464,7 @@ pub async fn get_torrents(
                 upload_speed: live.map(|value| value.upload_speed.to_string()).unwrap_or_else(|| "0 B/s".into()),
                 output_folder: handle.output_folder().display().to_string(),
                 error: stats.error,
+                pending_add: false,
                 #[cfg(target_os = "android")]
                 public_export_required: true,
                 #[cfg(not(target_os = "android"))]
@@ -395,8 +476,28 @@ pub async fn get_torrents(
             }
         }).collect::<Vec<_>>()
     });
+    if let Ok(pending) = manager.pending_adds.lock() {
+        items.extend(pending.values().cloned());
+    }
     items.sort_by(|left, right| left.id.cmp(&right.id));
     Ok(items)
+}
+
+#[tauri::command]
+pub async fn dismiss_pending_torrent(
+    manager: State<'_, TorrentManager>,
+    id: String,
+) -> Result<(), String> {
+    let mut pending = manager.pending_adds.lock()
+        .map_err(|_| "Torrent queue is unavailable.".to_string())?;
+    match pending.get(&id) {
+        Some(item) if item.pending_add && item.status == "Failed" => {
+            pending.remove(&id);
+            Ok(())
+        }
+        Some(_) => Err("Wait for metadata lookup to finish before dismissing this item.".into()),
+        None => Err("Pending torrent item was not found.".into()),
+    }
 }
 
 #[tauri::command]
