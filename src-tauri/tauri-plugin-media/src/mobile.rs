@@ -51,6 +51,11 @@ impl<R: Runtime> Media<R> {
     }
 
     #[cfg(target_os = "android")]
+    pub fn publish_torrent_folder(&self, payload: MediaPublishTorrentRequest) -> crate::Result<MediaPublishTorrentResult> {
+        self.0.run_mobile_plugin("publishTorrentFolder", payload).map_err(Into::into)
+    }
+
+    #[cfg(target_os = "android")]
     pub fn open_download(&self, payload: MediaOpenRequest) -> crate::Result<MediaOpenResult> {
         self.0.run_mobile_plugin("openDownload", payload).map_err(Into::into)
     }
