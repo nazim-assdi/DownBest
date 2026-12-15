@@ -153,7 +153,7 @@ fn schedule_torrent_export(
     }
 
     tauri::async_runtime::spawn(async move {
-        let torrent_name = format!("{} ({id})", handle.name().unwrap_or_else(|| "Torrent".to_string()));
+        let torrent_name = format!("{id} - {}", handle.name().unwrap_or_else(|| "Torrent".to_string()));
         let folder_for_plugin = folder.to_string_lossy().into_owned();
         let result = tokio::task::spawn_blocking(move || {
             app.media().publish_torrent_folder(MediaPublishTorrentRequest {
@@ -226,6 +226,22 @@ fn find_torrent(session: &Arc<Session>, id: usize) -> Result<Arc<librqbit::Manag
         torrents.find(|(torrent_id, _)| *torrent_id == id)
             .map(|(_, handle)| handle.clone())
     }).ok_or_else(|| "Torrent was not found in the active session.".to_string())
+}
+
+#[tauri::command]
+pub async fn initialize_torrent_engine(
+    app: AppHandle,
+    manager: State<'_, TorrentManager>,
+) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = manager.session(&app).await?;
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, manager);
+    }
+    Ok(())
 }
 
 #[tauri::command]
