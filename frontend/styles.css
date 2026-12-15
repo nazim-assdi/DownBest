@@ -1410,3 +1410,76 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
   .support-payment>b{font-size:13px}
   .support-payment>button{min-width:66px;padding:8px 9px}
 }
+
+
+/* Separate BitTorrent workspace. Existing download cards and controls remain untouched. */
+.right-head .torrent-toggle{width:auto;min-width:76px;height:35px;padding:0 12px;display:flex;align-items:center;justify-content:center;border-color:#71dcca36;background:linear-gradient(120deg,#69dfcf1c,#7b9bff1c);color:#b9f0e7;font-size:10px;font-weight:750;letter-spacing:.1px}
+.right-head .torrent-toggle:hover,.right-head .torrent-toggle.active{border-color:#72e2d1a0;background:linear-gradient(120deg,#68dfcf2e,#7a9aff31);color:#e2fff9}
+.torrent-panel{margin-top:8px;padding:22px 23px 20px}
+.torrent-section-top{margin-bottom:18px}
+.torrent-section-top p{max-width:480px}
+.torrent-engine-chip{flex-shrink:0;padding:6px 9px;border:1px solid #65dfca35;border-radius:20px;background:#65dfca12;color:#82dfd2;font-size:8px;font-weight:850;letter-spacing:1.25px}
+.torrent-entry-grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(220px,.85fr);gap:13px}
+.torrent-entry-grid input{width:100%;height:42px;border:1px solid #8299c733;border-radius:9px;background:#0c1426;color:#e6ecfa;font-size:11px;padding:0 12px;outline:0}
+.torrent-entry-grid input:focus{border-color:#7aa6ff88;box-shadow:0 0 0 3px #7aa6ff12}
+.torrent-entry-grid input::placeholder{color:#647391}
+.torrent-file-field input{padding:8px;font-size:9px;color:#aab9d4}
+.torrent-entry-foot{display:flex;align-items:center;justify-content:space-between;gap:15px;margin-top:17px}
+.torrent-seed-option{display:flex;align-items:flex-start;gap:10px;margin:0;color:#cbd6ea;font-size:10px;letter-spacing:0}
+.torrent-seed-option input{width:15px;height:15px;margin:1px 0 0;accent-color:#6edcca}
+.torrent-seed-option span{display:flex;flex-direction:column;gap:4px}
+.torrent-seed-option b{font-size:10px;font-weight:750;color:#cbdaf0}
+.torrent-seed-option small{font-size:9px;color:#7788a7;line-height:1.4}
+.torrent-entry-foot .primary-button{min-width:132px}
+.torrent-save-note{font-size:9px;color:#7385a4;line-height:1.55;margin:14px 0 0}
+.torrent-error,.torrent-item-error{border:1px solid #d78f7138;border-radius:9px;background:#d78f7110;color:#e7b49b;padding:10px 12px;font-size:10px;line-height:1.55;overflow-wrap:anywhere}
+.torrent-error{margin-top:14px}
+.torrent-list-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:23px 0 11px}
+.torrent-list-heading h3{margin:0;color:#cbd8ef;font-size:12px;font-weight:760}
+.torrent-refresh{border:1px solid var(--line);border-radius:7px;background:#15213a;color:#a8badb;padding:6px 10px;font-size:9px}
+.torrent-list{display:flex;flex-direction:column;gap:10px}
+.torrent-empty{padding:25px 14px;border:1px dashed #8196bf35;border-radius:11px;text-align:center;color:#7889a8;font-size:10px;line-height:1.6}
+.torrent-card{border:1px solid var(--line);border-radius:12px;background:linear-gradient(135deg,#111c2e,#0e1727);padding:15px 16px;min-width:0}
+.torrent-card-top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.torrent-card-title{display:flex;align-items:center;gap:10px;min-width:0}
+.torrent-file-mark{width:34px;height:34px;flex:0 0 34px;display:grid;place-items:center;border-radius:10px;background:#6e9cff1b;border:1px solid #83a4ff27;color:#9ab8ff;font-size:18px}
+.torrent-card-title>div{display:flex;flex-direction:column;gap:4px;min-width:0}
+.torrent-card-title b{font-size:11px;color:#e1eafa;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.torrent-card-title small{font-size:9px;color:#7f91b1}
+.torrent-percent{flex-shrink:0;color:#9ce8d9;font-size:12px;font-weight:800;font-variant-numeric:tabular-nums}
+.torrent-progress-track{height:6px;border-radius:20px;overflow:hidden;background:#27334a;margin:13px 0 12px}
+.torrent-progress-track i{display:block;height:100%;border-radius:20px;background:linear-gradient(90deg,#65ddce,#7f9eff);transition:width .25s ease}
+.torrent-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.torrent-metrics>div{display:flex;flex-direction:column;gap:5px;min-width:0}
+.torrent-metrics span{color:#6e82a4;font-size:7px;font-weight:850;letter-spacing:1px}
+.torrent-metrics b{color:#bac9e2;font-size:9px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.torrent-card-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:13px;padding-top:11px;border-top:1px solid var(--line)}
+.torrent-card-foot>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#6f83a4;font-size:8px}
+.torrent-card-actions{display:flex;gap:6px;flex-shrink:0}
+.torrent-card-actions button{border:1px solid #7e9fff35;border-radius:7px;background:#182642;color:#b9caff;padding:6px 11px;font-size:9px;font-weight:700}
+.torrent-card-actions button:hover{background:#22375c;border-color:#92adff65}
+.torrent-action-disabled{font-size:9px;color:#6d7e9b}
+.torrent-card.paused .torrent-file-mark{background:#ceab5f14;color:#d9c083;border-color:#ceab5f28}
+.torrent-card.failed .torrent-file-mark{background:#de88761a;color:#e5a091;border-color:#de88762e}
+.torrent-card.seeding .torrent-file-mark{background:#65dfca16;color:#84e3d4;border-color:#65dfca2a}
+.torrent-item-error{margin-top:10px}
+:root[data-theme="eye"] .torrent-card{background:linear-gradient(135deg,#202a20,#1a231b);border-color:#aab69527}
+:root[data-theme="eye"] .torrent-entry-grid input{background:#202820;color:#e6e8d8;border-color:#aab69538}
+:root[data-theme="eye"] .torrent-card-title b,:root[data-theme="eye"] .torrent-list-heading h3,:root[data-theme="eye"] .torrent-seed-option b{color:#e2e6d6}
+:root[data-theme="light"] .right-head .torrent-toggle{background:#e2eee6;border-color:#9bb8a9;color:#3e725f}
+:root[data-theme="light"] .torrent-panel{background:#fbfaf2;border-color:#a1aa9255}
+:root[data-theme="light"] .torrent-entry-grid input{background:#f3f5ed;color:#354333;border-color:#a1ad9755}
+:root[data-theme="light"] .torrent-entry-grid input::placeholder,:root[data-theme="light"] .torrent-save-note{color:#78856f}
+:root[data-theme="light"] .torrent-card{background:#f3f4ec;border-color:#a1aa9255}
+:root[data-theme="light"] .torrent-card-title b,:root[data-theme="light"] .torrent-list-heading h3,:root[data-theme="light"] .torrent-seed-option b{color:#3b4938}
+:root[data-theme="light"] .torrent-metrics b{color:#4f5e4b}
+:root[data-theme="light"] .torrent-seed-option small{color:#78856f}
+@media(max-width:760px){
+  .right-head .torrent-toggle{min-width:68px;height:33px;padding:0 9px;font-size:9px}
+  .torrent-panel{padding:17px 15px}
+  .torrent-entry-grid{grid-template-columns:minmax(0,1fr)}
+  .torrent-entry-foot{align-items:stretch;flex-direction:column}
+  .torrent-entry-foot .primary-button{width:100%}
+  .torrent-metrics{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:12px}
+  .torrent-card{padding:13px}
+}
