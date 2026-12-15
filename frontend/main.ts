@@ -1192,6 +1192,7 @@ void addPluginListener<{ text?: string }>("media", "share", event => {
 
 void Promise.all([
   refreshDownloads(),
+  invoke("initialize_torrent_engine").catch(() => {}),
   invoke<string>("default_save_location").then(location => {
     const destination = document.querySelector<HTMLInputElement>("#destination");
     if (destination) destination.placeholder = location;
