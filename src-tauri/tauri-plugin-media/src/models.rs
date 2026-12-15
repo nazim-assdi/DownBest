@@ -75,6 +75,7 @@ pub struct MediaPublishTorrentResult {
     pub folder_path: String,
     pub file_count: u64,
     pub total_bytes: u64,
+    pub is_public: bool,
 }
 
 #[derive(Clone, Serialize)]
