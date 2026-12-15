@@ -22,7 +22,7 @@ type Download = {
 type MediaEntry = { id: string; title: string; url: string; thumbnail: string | null; duration: number | null; playlistIndex: number | null };
 type MediaAnalysis = { title: string; url: string; extractor: string; uploader: string | null; thumbnail: string | null; duration: number | null; isPlaylist: boolean; entryCount: number; entries: MediaEntry[]; formats?: MediaFormat[] };
 type MediaFormat = { formatId: string; ext: string; resolution: string; width: number | null; height: number | null; fps: number | null; filesize: number | null; formatNote: string | null; vcodec: string; acodec: string; isVideo: boolean; isAudio: boolean };
-type TorrentView = { id: string; name: string; status: string; progress: number; downloaded_bytes: number; total_bytes: number; uploaded_bytes: number; download_speed: string; upload_speed: string; output_folder: string; error: string | null };
+type TorrentView = { id: string; name: string; status: string; progress: number; downloaded_bytes: number; total_bytes: number; uploaded_bytes: number; download_speed: string; upload_speed: string; output_folder: string; error: string | null; public_export_required: boolean; public_exported: boolean; public_export_folder: string | null; public_export_error: string | null };
 
 const root = document.querySelector<HTMLDivElement>("#app")!;
 // Keep the app UI in English; prevent the host browser/WebView from auto-translating labels and icons.
@@ -324,7 +324,7 @@ async function refreshDownloads() {
     // The queue will refresh again automatically while the app is open.
   }
 }
-type TorrentAction = "pause_torrent" | "resume_torrent";
+type TorrentAction = "pause_torrent" | "resume_torrent" | "retry_torrent_export";
 
 function renderTorrents() {
   const list = document.querySelector<HTMLDivElement>("#torrent-list");
@@ -345,11 +345,21 @@ function renderTorrents() {
       : '<button type="button" data-torrent-pause="' + safe(item.id) + '">Pause</button>';
     const detail = item.error
       ? '<div class="torrent-item-error">' + safe(item.error) + '</div>' : "";
+    const exportStatus = item.public_export_required
+      ? item.public_exported
+        ? '<div class="torrent-export-state exported"><span class="torrent-export-dot"></span><div><b>Saved to Public Downloads</b><small>' + safe(item.public_export_folder || "Downloads/DownBest/Torrents") + '</small></div></div>'
+        : item.public_export_error
+          ? '<div class="torrent-export-state failed"><span class="torrent-export-dot"></span><div><b>Could not save to Public Downloads</b><small>' + safe(item.public_export_error) + '</small></div><button type="button" data-torrent-export-retry="' + safe(item.id) + '">Retry export</button></div>'
+          : complete
+            ? '<div class="torrent-export-state pending"><span class="torrent-export-dot"></span><div><b>Saving to Public Downloads…</b><small>Original files stay in app storage for seeding.</small></div></div>'
+            : '<div class="torrent-export-state pending"><span class="torrent-export-dot"></span><div><b>Auto-save enabled</b><small>Completed files will be copied to Public Downloads.</small></div></div>'
+      : "";
     return '<article class="torrent-card ' + statusClass + '">' +
       '<div class="torrent-card-top"><div class="torrent-card-title"><span class="torrent-file-mark">⇩</span><div><b title="' + safe(item.name) + '">' + safe(item.name) + '</b><small>' + safe(item.status) + '</small></div></div><span class="torrent-percent">' + progressLabel + '</span></div>' +
       detail +
       '<div class="torrent-progress-track"><i style="width:' + percent.toFixed(2) + '%"></i></div>' +
       '<div class="torrent-metrics"><div><span>DOWNLOADED</span><b>' + safe(bytes(item.downloaded_bytes)) + ' / ' + safe(bytes(item.total_bytes)) + '</b></div><div><span>DOWNLOAD</span><b>' + safe(item.download_speed || "0 B/s") + '</b></div><div><span>UPLOAD</span><b>' + safe(item.upload_speed || "0 B/s") + '</b></div><div><span>UPLOADED</span><b>' + safe(bytes(item.uploaded_bytes)) + '</b></div></div>' +
+      exportStatus +
       '<div class="torrent-card-foot"><span title="' + safe(item.output_folder) + '">' + safe(item.output_folder) + '</span><div class="torrent-card-actions">' + action + '</div></div>' +
       '</article>';
   }).join("");
@@ -437,13 +447,14 @@ document.querySelector<HTMLDivElement>("#torrent-list")!.addEventListener("click
   const target = event.target as HTMLElement;
   const pause = target.closest<HTMLButtonElement>("[data-torrent-pause]");
   const resume = target.closest<HTMLButtonElement>("[data-torrent-resume]");
-  const id = pause?.dataset.torrentPause || resume?.dataset.torrentResume;
+  const retryExport = target.closest<HTMLButtonElement>("[data-torrent-export-retry]");
+  const id = pause?.dataset.torrentPause || resume?.dataset.torrentResume || retryExport?.dataset.torrentExportRetry;
   if (!id) return;
-  const action: TorrentAction = pause ? "pause_torrent" : "resume_torrent";
+  const action: TorrentAction = retryExport ? "retry_torrent_export" : pause ? "pause_torrent" : "resume_torrent";
   try {
     await invoke(action, { id });
     await refreshTorrents();
-    toast(pause ? "Torrent paused · seeding stopped." : "Torrent resumed.");
+    toast(retryExport ? "Retrying Public Downloads export…" : pause ? "Torrent paused · seeding stopped." : "Torrent resumed.");
   } catch (problem) {
     toast(String(problem), true);
   }
