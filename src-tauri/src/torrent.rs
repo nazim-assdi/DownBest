@@ -295,8 +295,22 @@ pub async fn torrent_add(
     if keep_seeding == Some(false) {
         let session_for_wait = session.clone();
         let handle_for_wait = handle.clone();
+        #[cfg(target_os = "android")]
+        let export_context = (
+            app.clone(),
+            manager.export_in_flight.clone(),
+            manager.export_errors.clone(),
+        );
         tauri::async_runtime::spawn(async move {
             if handle_for_wait.wait_until_completed().await.is_ok() {
+                #[cfg(target_os = "android")]
+                schedule_torrent_export(
+                    export_context.0,
+                    id,
+                    handle_for_wait.clone(),
+                    export_context.1,
+                    export_context.2,
+                );
                 let _ = session_for_wait.pause(&handle_for_wait).await;
             }
         });
