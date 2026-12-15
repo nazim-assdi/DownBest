@@ -73,6 +73,7 @@ struct TorrentExportReceipt {
     folder_path: String,
     file_count: u64,
     total_bytes: u64,
+    is_public: bool,
 }
 
 fn export_receipt_path(folder: &Path) -> PathBuf {
@@ -152,7 +153,7 @@ fn schedule_torrent_export(
     }
 
     tauri::async_runtime::spawn(async move {
-        let torrent_name = handle.name().unwrap_or_else(|| format!("Torrent {id}"));
+        let torrent_name = format!("{} ({id})", handle.name().unwrap_or_else(|| "Torrent".to_string()));
         let folder_for_plugin = folder.to_string_lossy().into_owned();
         let result = tokio::task::spawn_blocking(move || {
             app.media().publish_torrent_folder(MediaPublishTorrentRequest {
@@ -173,6 +174,7 @@ fn schedule_torrent_export(
                     folder_path: value.folder_path,
                     file_count: value.file_count,
                     total_bytes: value.total_bytes,
+                    is_public: value.is_public,
                 };
                 if let Ok(bytes) = serde_json::to_vec(&receipt) {
                     let target = export_receipt_path(&folder);
@@ -215,6 +217,7 @@ pub struct TorrentView {
     public_export_required: bool,
     public_exported: bool,
     public_export_folder: Option<String>,
+    public_export_is_public: bool,
     public_export_error: Option<String>,
 }
 
@@ -343,6 +346,7 @@ pub async fn get_torrents(
                 public_export_required: false,
                 public_exported: read_export_receipt(handle.output_folder()).is_some(),
                 public_export_folder: read_export_receipt(handle.output_folder()).map(|receipt| receipt.folder_path),
+                public_export_is_public: read_export_receipt(handle.output_folder()).map(|receipt| receipt.is_public).unwrap_or(false),
                 public_export_error: read_export_error(handle.output_folder()),
             }
         }).collect::<Vec<_>>()
