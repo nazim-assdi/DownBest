@@ -18,6 +18,7 @@ pub struct TorrentView {
     upload_speed: String,
     output_folder: String,
     error: Option<String>,
+    pending_add: bool,
     public_export_required: bool,
     public_exported: bool,
     public_export_folder: Option<String>,
@@ -43,6 +44,14 @@ pub async fn get_torrents(
     _manager: State<'_, TorrentManager>,
 ) -> Result<Vec<TorrentView>, String> {
     Ok(Vec::new())
+}
+
+#[tauri::command]
+pub async fn dismiss_pending_torrent(
+    _manager: State<'_, TorrentManager>,
+    _id: String,
+) -> Result<(), String> {
+    Err("Torrent downloads are not available in iOS builds.".into())
 }
 
 #[tauri::command]
