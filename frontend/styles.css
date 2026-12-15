@@ -1483,3 +1483,32 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
   .torrent-metrics{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:12px}
   .torrent-card{padding:13px}
 }
+
+
+/* Android public Downloads export feedback for completed torrents. */
+.torrent-export-state{display:flex;align-items:center;gap:9px;min-width:0;margin-top:12px;padding:10px 11px;border:1px solid #79a7ff20;border-radius:9px;background:#739bff0a}
+.torrent-export-state>div{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
+.torrent-export-state b{font-size:9px;font-weight:750;color:#c9d9f5}
+.torrent-export-state small{font-size:8px;color:#8497b8;line-height:1.45;overflow-wrap:anywhere}
+.torrent-export-dot{width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:#8ea9ff;box-shadow:0 0 9px #8ea9ff66}
+.torrent-export-state.exported{border-color:#61dfc72b;background:#61dfc70b}
+.torrent-export-state.exported .torrent-export-dot{background:#6ce0c9;box-shadow:0 0 9px #6ce0c977}
+.torrent-export-state.exported b{color:#9be8d9}
+.torrent-export-state.failed{border-color:#e69b7138;background:#e69b710d}
+.torrent-export-state.failed .torrent-export-dot{background:#e5a477;box-shadow:0 0 9px #e5a47777}
+.torrent-export-state.failed b{color:#e8b390}
+.torrent-export-state>button{flex-shrink:0;border:1px solid #df9c7042;border-radius:7px;background:#df9c7014;color:#f0bd97;padding:6px 10px;font-size:8px;font-weight:750}
+.torrent-export-state>button:hover{background:#df9c7025;border-color:#e7a97980}
+.torrent-export-state.pending .torrent-export-dot{animation:torrent-export-pulse 1.5s ease-in-out infinite}
+@keyframes torrent-export-pulse{50%{opacity:.35;box-shadow:0 0 2px #8ea9ff22}}
+:root[data-theme="eye"] .torrent-export-state{background:#293128;border-color:#a5b59538}
+:root[data-theme="eye"] .torrent-export-state b{color:#e0e7d5}
+:root[data-theme="eye"] .torrent-export-state.exported b{color:#9cddcd}
+:root[data-theme="light"] .torrent-export-state{background:#e8eee4;border-color:#a1aa9255}
+:root[data-theme="light"] .torrent-export-state b{color:#3f503d}
+:root[data-theme="light"] .torrent-export-state small{color:#6f8069}
+:root[data-theme="light"] .torrent-export-state.failed b{color:#935a39}
+@media(max-width:760px){
+  .torrent-export-state{align-items:flex-start;flex-wrap:wrap}
+  .torrent-export-state>button{margin-left:16px}
+}
