@@ -64,6 +64,21 @@ pub struct MediaPublishResult {
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct MediaPublishTorrentRequest {
+    pub folder_path: String,
+    pub torrent_name: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaPublishTorrentResult {
+    pub folder_path: String,
+    pub file_count: u64,
+    pub total_bytes: u64,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MediaOpenRequest {
     pub content_uri: String,
 }
