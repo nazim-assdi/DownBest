@@ -21,6 +21,7 @@ pub struct TorrentView {
     public_export_required: bool,
     public_exported: bool,
     public_export_folder: Option<String>,
+    public_export_is_public: bool,
     public_export_error: Option<String>,
 }
 
