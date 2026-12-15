@@ -4054,7 +4054,7 @@ pub fn run() {
             start_download, resume_download, get_downloads, pause_download, cancel_download, clear_finished,
             check_engines, supports_folder_picker, default_save_location, reveal_download, open_download,
             read_cookies_file, analyze_media, get_media_formats,
-            torrent::torrent_add, torrent::get_torrents, torrent::pause_torrent, torrent::resume_torrent
+            torrent::torrent_add, torrent::get_torrents, torrent::pause_torrent, torrent::resume_torrent, torrent::retry_torrent_export
         ])
         .run(tauri::generate_context!())
         .expect("error while running DownBest");
