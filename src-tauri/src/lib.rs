@@ -1,4 +1,6 @@
 use futures_util::{future::try_join_all, StreamExt};
+mod torrent;
+
 use reqwest::{header, Client, Response, StatusCode};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -4008,6 +4010,7 @@ pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(DownloadManager::default())
+        .manage(torrent::TorrentManager::default())
         .setup(|app| {
             if let Ok(directory) = app.path().app_data_dir() {
                 let manager = app.state::<DownloadManager>().inner().clone();
@@ -4046,7 +4049,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             start_download, resume_download, get_downloads, pause_download, cancel_download, clear_finished,
             check_engines, supports_folder_picker, default_save_location, reveal_download, open_download,
-            read_cookies_file, analyze_media, get_media_formats
+            read_cookies_file, analyze_media, get_media_formats,
+            torrent::torrent_add, torrent::get_torrents, torrent::pause_torrent, torrent::resume_torrent
         ])
         .run(tauri::generate_context!())
         .expect("error while running DownBest");
