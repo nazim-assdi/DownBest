@@ -1143,7 +1143,14 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden) {
     void refreshDownloads();
     scheduleRefresh(150);
-  } else scheduleRefresh(2500);
+    if (torrentPageActive) {
+      void refreshTorrents();
+      scheduleTorrentRefresh();
+    }
+  } else {
+    scheduleRefresh(2500);
+    if (torrentPageActive) scheduleTorrentRefresh();
+  }
 });
 
 
