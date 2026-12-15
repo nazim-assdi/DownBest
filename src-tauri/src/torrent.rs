@@ -276,6 +276,13 @@ pub async fn torrent_add(
     if has_source == has_file {
         return Err("Enter one magnet/.torrent URL or choose one .torrent file.".into());
     }
+    let pending_name = if has_file {
+        "Torrent file".to_string()
+    } else if source.as_deref().unwrap_or_default().trim_start().to_ascii_lowercase().starts_with("magnet:") {
+        "Magnet torrent".to_string()
+    } else {
+        "Torrent URL".to_string()
+    };
 
     let add: AddTorrent<'static> = if has_file {
         let bytes = file_bytes.unwrap();
@@ -325,13 +332,6 @@ pub async fn torrent_add(
     // magnet by waiting for a peer to provide metadata before it returns a handle.
     // That wait may otherwise leave the Add button in "Adding…" indefinitely.
     let pending_id = format!("pending-{}", uuid::Uuid::new_v4().simple());
-    let pending_name = if has_file {
-        "Torrent file".to_string()
-    } else if source.as_deref().unwrap_or_default().trim_start().to_ascii_lowercase().starts_with("magnet:") {
-        "Magnet torrent".to_string()
-    } else {
-        "Torrent URL".to_string()
-    };
     let pending_view = TorrentView {
         id: pending_id.clone(),
         name: pending_name,
