@@ -491,13 +491,16 @@ pub async fn dismiss_pending_torrent(
 ) -> Result<(), String> {
     let mut pending = manager.pending_adds.lock()
         .map_err(|_| "Torrent queue is unavailable.".to_string())?;
-    match pending.get(&id) {
-        Some(item) if item.pending_add && item.status == "Failed" => {
-            pending.remove(&id);
-            Ok(())
-        }
-        Some(_) => Err("Wait for metadata lookup to finish before dismissing this item.".into()),
-        None => Err("Pending torrent item was not found.".into()),
+    let can_dismiss = pending.get(&id)
+        .map(|item| item.pending_add && item.status == "Failed")
+        .unwrap_or(false);
+    if can_dismiss {
+        pending.remove(&id);
+        Ok(())
+    } else if pending.contains_key(&id) {
+        Err("Wait for metadata lookup to finish before dismissing this item.".into())
+    } else {
+        Err("Pending torrent item was not found.".into())
     }
 }
 
