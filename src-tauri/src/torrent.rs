@@ -360,6 +360,7 @@ pub async fn torrent_add(
     let export_in_flight = manager.export_in_flight.clone();
     #[cfg(target_os = "android")]
     let export_errors = manager.export_errors.clone();
+    let pending_id_for_task = pending_id.clone();
 
     tauri::async_runtime::spawn(async move {
         const METADATA_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
@@ -372,7 +373,7 @@ pub async fn torrent_add(
             Ok(Ok(response)) => {
                 if let Some(handle) = response.into_handle() {
                     if let Ok(mut pending) = pending_adds.lock() {
-                        pending.remove(&pending_id);
+                        pending.remove(&pending_id_for_task);
                     }
 
                     if keep_seeding == Some(false) {
@@ -399,7 +400,7 @@ pub async fn torrent_add(
                         });
                     }
                 } else if let Ok(mut pending) = pending_adds.lock() {
-                    if let Some(item) = pending.get_mut(&pending_id) {
+                    if let Some(item) = pending.get_mut(&pending_id_for_task) {
                         item.status = "Failed".to_string();
                         item.error = Some("Torrent metadata was received, but the engine did not create a download handle.".to_string());
                     }
@@ -407,7 +408,7 @@ pub async fn torrent_add(
             }
             Ok(Err(error)) => {
                 if let Ok(mut pending) = pending_adds.lock() {
-                    if let Some(item) = pending.get_mut(&pending_id) {
+                    if let Some(item) = pending.get_mut(&pending_id_for_task) {
                         item.status = "Failed".to_string();
                         item.error = Some(format!("Could not add torrent: {error}"));
                     }
@@ -415,7 +416,7 @@ pub async fn torrent_add(
             }
             Err(_) => {
                 if let Ok(mut pending) = pending_adds.lock() {
-                    if let Some(item) = pending.get_mut(&pending_id) {
+                    if let Some(item) = pending.get_mut(&pending_id_for_task) {
                         item.status = "Failed".to_string();
                         item.error = Some(
                             "No peer returned torrent metadata within 90 seconds. Check the magnet link, internet connection, or trackers, then add it again.".to_string()
