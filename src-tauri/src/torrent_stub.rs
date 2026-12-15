@@ -18,6 +18,10 @@ pub struct TorrentView {
     upload_speed: String,
     output_folder: String,
     error: Option<String>,
+    public_export_required: bool,
+    public_exported: bool,
+    public_export_folder: Option<String>,
+    public_export_error: Option<String>,
 }
 
 #[tauri::command]
@@ -51,6 +55,15 @@ pub async fn pause_torrent(
 
 #[tauri::command]
 pub async fn resume_torrent(
+    _app: AppHandle,
+    _manager: State<'_, TorrentManager>,
+    _id: String,
+) -> Result<(), String> {
+    Err("Torrent downloads are not available in iOS builds.".into())
+}
+
+#[tauri::command]
+pub async fn retry_torrent_export(
     _app: AppHandle,
     _manager: State<'_, TorrentManager>,
     _id: String,
