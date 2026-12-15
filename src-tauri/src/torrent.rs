@@ -99,7 +99,7 @@ pub async fn torrent_add(
             return Err("The torrent link is too long.".into());
         }
         let trimmed = value.trim();
-        if !trimmed.starts_with("magnet:") {
+        if !trimmed.to_ascii_lowercase().starts_with("magnet:") {
             let parsed = url::Url::parse(trimmed)
                 .map_err(|_| "Enter a valid magnet link or HTTP(S) .torrent URL.".to_string())?;
             if !matches!(parsed.scheme(), "http" | "https") {
