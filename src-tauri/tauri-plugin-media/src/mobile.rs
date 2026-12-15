@@ -4,7 +4,7 @@ use tauri::{
     plugin::{PluginApi, PluginHandle},
 };
 
-use crate::{MediaCancelRequest, MediaCancelResult, MediaCookiesReadRequest, MediaCookiesReadResult, MediaDownloadRequest, MediaDownloadResult, MediaInspectRequest, MediaInspectResult, MediaOpenRequest, MediaOpenResult, MediaPublishRequest, MediaPublishResult};
+use crate::{MediaCancelRequest, MediaCancelResult, MediaCookiesReadRequest, MediaCookiesReadResult, MediaDownloadRequest, MediaDownloadResult, MediaInspectRequest, MediaInspectResult, MediaOpenRequest, MediaOpenResult, MediaPublishRequest, MediaPublishResult, MediaPublishTorrentRequest, MediaPublishTorrentResult};
 
 #[cfg(target_os = "android")]
 const PLUGIN_IDENTIFIER: &str = "com.downbest.media";
