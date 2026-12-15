@@ -416,7 +416,7 @@ pub async fn retry_torrent_export(
             .map_err(|_| "Invalid torrent identifier.".to_string())?;
         let session = manager.session(&app).await?;
         let handle = find_torrent(&session, torrent_id)?;
-        if !handle.stats().finished {
+        if !torrent_data_is_complete(&handle) {
             return Err("Torrent export becomes available after the download finishes.".into());
         }
         let folder = handle.output_folder().to_path_buf();
