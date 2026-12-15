@@ -11,8 +11,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: downbest-build-${{ github.ref }}-${{ github.sha }}
-  cancel-in-progress: false
+  # Only the newest build for a branch needs to consume the build minutes.
+  group: downbest-build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   android:
