@@ -1,4 +1,8 @@
 use futures_util::{future::try_join_all, StreamExt};
+#[cfg(not(target_os = "ios"))]
+mod torrent;
+#[cfg(target_os = "ios")]
+#[path = "torrent_stub.rs"]
 mod torrent;
 
 use reqwest::{header, Client, Response, StatusCode};
