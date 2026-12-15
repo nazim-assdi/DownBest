@@ -1,6 +1,6 @@
 use librqbit::{
-    AddTorrent, AddTorrentOptions, Session, SessionOptions, SessionPersistenceConfig,
-    TorrentStatsState,
+    AddTorrent, AddTorrentOptions, ListenerOptions, Session, SessionOptions,
+    SessionPersistenceConfig, TorrentStatsState,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -53,6 +53,14 @@ impl TorrentManager {
             fastresume: true,
             persistence: Some(SessionPersistenceConfig::Json {
                 folder: Some(state_dir),
+            }),
+            // Bind a TCP peer listener on an available port. Without this, the
+            // client can only make outbound peer connections and advertises no
+            // usable incoming port, reducing reachable peers and seeding ability.
+            // UPnP is best-effort; unsupported routers simply keep outbound mode.
+            listen: Some(ListenerOptions {
+                enable_upnp_port_forwarding: true,
+                ..Default::default()
             }),
             ..Default::default()
         };
@@ -321,10 +329,37 @@ pub async fn torrent_add(
     std::fs::create_dir_all(&output_dir)
         .map_err(|error| format!("Could not create torrent download folder: {error}"))?;
 
+    // Some magnet creators omit trackers and rely entirely on DHT. Add a small
+    // current public fallback set only when the magnet supplied no tracker at all.
+    // Never inject public trackers into a magnet that already carries trackers:
+    // that could disclose a private swarm's info-hash to unrelated operators.
+    let fallback_trackers = if !has_file {
+        let raw = source.as_deref().unwrap_or_default();
+        let has_tracker = url::Url::parse(raw.trim())
+            .ok()
+            .map(|parsed| parsed.query_pairs().any(|(key, value)| key == "tr" && !value.is_empty()))
+            .unwrap_or(false);
+        if raw.trim_start().to_ascii_lowercase().starts_with("magnet:") && !has_tracker {
+            Some(vec![
+                "udp://open.stealth.si:80/announce".to_string(),
+                "udp://tracker.opentrackr.org:1337/announce".to_string(),
+                "udp://tracker.torrent.eu.org:451/announce".to_string(),
+                "udp://open.demonii.com:1337/announce".to_string(),
+                "http://tracker.opentrackr.org:1337/announce".to_string(),
+                "http://tracker.openbittorrent.com:80/announce".to_string(),
+            ])
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
     let options = AddTorrentOptions {
         // Required to verify/reuse existing pieces after restarting and to seed completed data.
         overwrite: true,
         output_folder: Some(output_dir.to_string_lossy().into_owned()),
+        trackers: fallback_trackers,
         ..Default::default()
     };
 
@@ -419,7 +454,7 @@ pub async fn torrent_add(
                     if let Some(item) = pending.get_mut(&pending_id_for_task) {
                         item.status = "Failed".to_string();
                         item.error = Some(
-                            "No peer returned torrent metadata within 90 seconds. Check the magnet link, internet connection, or trackers, then add it again.".to_string()
+                            "No peer supplied torrent metadata within 90 seconds. The torrent may have no active peers, or your network/router may block BitTorrent tracker or peer traffic. Try another source or network.".to_string()
                         );
                     }
                 }
