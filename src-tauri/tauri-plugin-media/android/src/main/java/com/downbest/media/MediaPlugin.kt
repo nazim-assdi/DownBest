@@ -52,6 +52,12 @@ class PublishDownloadArgs {
 }
 
 @InvokeArg
+class PublishTorrentArgs {
+    var folderPath: String = ""
+    var torrentName: String = ""
+}
+
+@InvokeArg
 class OpenDownloadArgs {
     var contentUri: String = ""
 }
@@ -236,6 +242,164 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
                 }
             }
         }, "DownBest-publish-download").start()
+    }
+
+    private fun safeTorrentFolderName(raw: String): String {
+        val cleaned = raw.trim()
+            .replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), "_")
+            .trim('.', ' ')
+            .take(80)
+        return cleaned.ifBlank { "Torrent" }
+    }
+
+    private fun copyTorrentFileToAppDownloads(source: File, destination: File) {
+        destination.parentFile?.let { parent ->
+            if (!parent.exists() && !parent.mkdirs()) {
+                throw IllegalStateException("Could not create a folder in app Downloads.")
+            }
+        }
+        if (destination.isFile && destination.length() == source.length()) return
+        val temporary = File(destination.parentFile, destination.name + ".downbest-tmp")
+        try {
+            source.inputStream().buffered().use { input ->
+                temporary.outputStream().buffered().use { output -> input.copyTo(output, 256 * 1024) }
+            }
+            if (destination.exists() && !destination.delete()) {
+                throw IllegalStateException("Could not replace an older exported torrent file.")
+            }
+            if (!temporary.renameTo(destination)) {
+                throw IllegalStateException("Could not finalize an exported torrent file.")
+            }
+        } catch (error: Exception) {
+            temporary.delete()
+            throw error
+        }
+    }
+
+    @Command
+    fun publishTorrentFolder(invoke: Invoke) {
+        val args = invoke.parseArgs(PublishTorrentArgs::class.java)
+        Thread({
+            try {
+                val sourceRoot = File(args.folderPath).canonicalFile
+                require(sourceRoot.isDirectory && sourceRoot.canRead()) {
+                    "The completed torrent folder is missing from app storage."
+                }
+                val files = sourceRoot.walkTopDown().filter { file ->
+                    file.isFile && file.canRead() &&
+                        file.canonicalPath.startsWith(sourceRoot.path + File.separator) &&
+                        !file.name.startsWith(".downbest-public-export")
+                }.toList()
+                require(files.isNotEmpty()) {
+                    "The completed torrent contains no files to export."
+                }
+
+                val safeName = safeTorrentFolderName(args.torrentName)
+                val displayFolder = safeName
+                var publishedCount = 0L
+                var totalBytes = 0L
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val resolver = activity.contentResolver
+                    val publicRoot = Environment.DIRECTORY_DOWNLOADS + "/DownBest/Torrents/" + displayFolder + "/"
+                    for (source in files) {
+                        val relative = source.relativeTo(sourceRoot).invariantSeparatorsPath
+                        val relativeParent = relative.substringBeforeLast('/', "")
+                        val relativePath = if (relativeParent.isBlank()) publicRoot
+                            else publicRoot + relativeParent.trim('/') + "/"
+                        val displayName = source.name
+                        val projection = arrayOf(
+                            MediaStore.MediaColumns._ID,
+                            MediaStore.MediaColumns.SIZE
+                        )
+                        val selection = MediaStore.MediaColumns.DISPLAY_NAME + " = ? AND " +
+                            MediaStore.MediaColumns.RELATIVE_PATH + " = ?"
+                        var alreadyExported = false
+                        val existing = resolver.query(
+                            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                            projection,
+                            selection,
+                            arrayOf(displayName, relativePath),
+                            null
+                        )
+                        existing?.use { cursor ->
+                            while (cursor.moveToNext()) {
+                                val uri = Uri.withAppendedPath(
+                                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                                    cursor.getLong(0).toString()
+                                )
+                                if (cursor.getLong(1) == source.length()) {
+                                    alreadyExported = true
+                                } else {
+                                    resolver.delete(uri, null, null)
+                                }
+                            }
+                        }
+                        if (!alreadyExported) {
+                            var pendingUri: Uri? = null
+                            try {
+                                val mimeType = MimeTypeMap.getSingleton()
+                                    .getMimeTypeFromExtension(source.extension.lowercase())
+                                    ?: "application/octet-stream"
+                                val values = ContentValues().apply {
+                                    put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+                                    put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                                    put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                                }
+                                pendingUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                                    ?: throw IllegalStateException("Android could not create a public Downloads file.")
+                                val output = resolver.openOutputStream(pendingUri!!, "w")
+                                    ?: throw IllegalStateException("Android could not write a public Downloads file.")
+                                source.inputStream().buffered().use { input ->
+                                    output.buffered().use { target -> input.copyTo(target, 256 * 1024) }
+                                }
+                                val ready = ContentValues().apply {
+                                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                                }
+                                resolver.update(pendingUri!!, ready, null, null)
+                            } catch (error: Exception) {
+                                pendingUri?.let { resolver.delete(it, null, null) }
+                                throw error
+                            }
+                        }
+                        publishedCount += 1
+                        totalBytes += source.length()
+                    }
+                } else {
+                    // Android 7–9: keep the same folder layout in app-specific Downloads.
+                    // Scoped public Downloads export is available on Android 10 and newer.
+                    val base = activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                        ?: File(activity.filesDir, "Downloads")
+                    val exportRoot = File(base, "DownBest/Torrents/" + displayFolder)
+                    for (source in files) {
+                        val relative = source.relativeTo(sourceRoot)
+                        copyTorrentFileToAppDownloads(source, File(exportRoot, relative.path))
+                        publishedCount += 1
+                        totalBytes += source.length()
+                    }
+                }
+
+                val result = JSObject()
+                result.put(
+                    "folderPath",
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        "Downloads/DownBest/Torrents/" + displayFolder
+                    } else {
+                        File(
+                            activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                                ?: File(activity.filesDir, "Downloads"),
+                            "DownBest/Torrents/" + displayFolder
+                        ).absolutePath
+                    }
+                )
+                result.put("fileCount", publishedCount)
+                result.put("totalBytes", totalBytes)
+                invoke.resolve(result)
+            } catch (error: Exception) {
+                invoke.reject(error.message ?: "Could not export the completed torrent to Downloads.")
+            }
+        }, "DownBest-publish-torrent").start()
     }
 
     private fun copyToOpenCache(source: File): File {
