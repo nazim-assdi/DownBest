@@ -18,6 +18,8 @@ type Download = {
   media_title: string | null;
   media_thumbnail: string | null;
   media_activity: string | null;
+  finalizing_bytes: number | null;
+  finalizing_total: number | null;
 };
 type MediaEntry = { id: string; title: string; url: string; thumbnail: string | null; duration: number | null; playlistIndex: number | null };
 type MediaAnalysis = { title: string; url: string; extractor: string; uploader: string | null; thumbnail: string | null; duration: number | null; isPlaylist: boolean; entryCount: number; entries: MediaEntry[]; formats?: MediaFormat[] };
@@ -174,7 +176,9 @@ function renderDownloads() {
     const rawPct = Math.max(0, Number.isFinite(d.progress) ? d.progress : 0);
     // YouTube gets the full live scale while retaining a tiny gap until the
     // backend verifies the merged/final output. Other sites keep the prior cap.
-    const pct = done ? 100 : Math.min(isYouTubeUrl(d.url) ? 99 : 92, rawPct);
+    const pct = done ? 100 : d.status === "Finalizing"
+      ? Math.min(99.5, Math.max(isYouTubeUrl(d.url) ? 99 : 92, rawPct))
+      : Math.min(isYouTubeUrl(d.url) ? 99 : 92, rawPct);
     const failedItem = d.status === "Failed";
     const cancelled = d.status === "Cancelled";
     const paused = d.status === "Paused";
@@ -188,8 +192,11 @@ function renderDownloads() {
       ? (mediaSourceLabel(d.url) || sourceHost || "MEDIA")
       : sourceHost || "FILE";
     const statusClass = done ? "done" : failedItem ? "failed" : cancelled ? "cancelled" :
-      paused ? "paused" : queued ? "queued" : d.status === "Retrying" ? "retrying" : "running";
-    const statusLabel = d.status === "Extracting media"
+      paused ? "paused" : queued ? "queued" : d.status === "Retrying" ? "retrying" :
+      d.status === "Finalizing" ? "finalizing" : "running";
+    const statusLabel = d.status === "Finalizing"
+      ? (d.media_activity || "Finalizing")
+      : d.status === "Extracting media"
       ? (d.media_activity || "Preparing")
       : d.status === "Retrying" ? "Retrying"
       : d.status === "Connecting" ? "Connecting"
@@ -205,16 +212,24 @@ function renderDownloads() {
       : paused ? "Paused"
       : done ? "Complete"
       : failedItem || cancelled ? "—"
+      : d.status === "Finalizing" ? "Finalizing…"
       : d.status === "Extracting media" ? "Preparing"
       : "Calculating…";
-    const etaSeconds = d.total_bytes && measuredSpeed > 0
-      ? Math.max(0, (d.total_bytes - d.downloaded_bytes) / measuredSpeed)
+    const finalizingEta = d.finalizing_total && d.finalizing_bytes !== null && measuredSpeed > 0
+      ? Math.max(0, (d.finalizing_total - d.finalizing_bytes) / measuredSpeed)
       : null;
+    const etaSeconds = d.status === "Finalizing"
+      ? finalizingEta
+      : d.total_bytes && measuredSpeed > 0
+        ? Math.max(0, (d.total_bytes - d.downloaded_bytes) / measuredSpeed)
+        : null;
     const etaLabel = done ? "Complete"
       : paused ? "Paused"
       : queued ? "—"
-      : etaSeconds !== null && Number.isFinite(etaSeconds) ? formatTime(etaSeconds)
-      : activeNow ? "Calculating…" : "—";
+      : d.status === "Finalizing"
+        ? etaSeconds !== null && Number.isFinite(etaSeconds) ? formatTime(etaSeconds) : "Finishing…"
+        : etaSeconds !== null && Number.isFinite(etaSeconds) ? formatTime(etaSeconds)
+        : activeNow ? "Calculating…" : "—";
     const sizeLabel = d.total_bytes
       ? bytes(d.downloaded_bytes) + " / " + bytes(d.total_bytes)
       : bytes(d.downloaded_bytes) + " downloaded";
@@ -232,7 +247,9 @@ function renderDownloads() {
     const action = !finalStatus(d.status)
       ? d.status === "Cancelling" || d.status === "Pausing"
         ? '<span class="stopping-label">' + (d.status === "Cancelling" ? "Cancelling…" : "Pausing…") + '</span>'
-        : '<div class="download-actions"><button class="pause-button" data-pause="' + safe(d.id) + '" title="Pause">Pause</button><button class="cancel-button" data-cancel="' + safe(d.id) + '" title="Cancel">Cancel</button></div>'
+        : d.status === "Finalizing"
+          ? '<span class="stopping-label">Finishing…</span>'
+          : '<div class="download-actions"><button class="pause-button" data-pause="' + safe(d.id) + '" title="Pause">Pause</button><button class="cancel-button" data-cancel="' + safe(d.id) + '" title="Cancel">Cancel</button></div>'
       : isMobileSavedFile
         ? '<button class="open-button" data-open="' + safe(d.id) + '">' + icons.external + '<span>Open file</span></button>'
         : done && d.file_path && desktopFileActions
