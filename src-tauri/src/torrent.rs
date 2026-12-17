@@ -4,18 +4,49 @@ use librqbit::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex as StdMutex},
 };
-#[cfg(target_os = "android")]
-use std::collections::HashSet;
 use tauri::{AppHandle, Manager, State};
 use tokio::sync::Mutex;
 #[cfg(target_os = "android")]
 use tauri_plugin_media::{MediaExt, MediaPublishTorrentRequest, MediaPublishTorrentResult};
 
 const MAX_TORRENT_FILE_BYTES: usize = 10 * 1024 * 1024;
+
+// Refreshed from the daily maintained public-tracker best list (2026-12-17).
+// librqbit appends SessionOptions.trackers only for non-private torrents, so
+// these trackers help public .torrent files with stale announces without
+// leaking private torrent info-hashes to public tracker operators.
+fn default_public_trackers() -> HashSet<url::Url> {
+    const TRACKERS: &[&str] = &[
+        "udp://tracker.opentrackr.org:1337/announce",
+        "udp://open.stealth.si:80/announce",
+        "udp://open.demonii.com:1337/announce",
+        "udp://open.tracker.cl:1337/announce",
+        "udp://tracker.skynetcloud.site:6969/announce",
+        "udp://tracker.qu.ax:6969/announce",
+        "udp://tracker.theoks.net:6969/announce",
+        "udp://tracker-udp.gbitt.info:80/announce",
+        "udp://explodie.org:6969/announce",
+        "udp://tracker.ducks.party:1984/announce",
+        "udp://tracker.tryhackx.org:6969/announce",
+        "udp://tracker.nyaa.vc:6969/announce",
+        "udp://tracker.dler.org:6969/announce",
+        "udp://tracker2.dler.org:80/announce",
+        "http://tracker.dler.com:6969/announce",
+        "udp://tracker.gmi.gd:6969/announce",
+        "http://tracker.renfei.net:8080/announce",
+        "udp://tracker.peerfect.org:6969/announce",
+        "udp://tracker.opentrackr.com:6969/announce",
+        "udp://tracker.ilibr.org:6969/announce",
+    ];
+
+    TRACKERS.iter()
+        .filter_map(|tracker| url::Url::parse(tracker).ok())
+        .collect()
+}
 
 #[derive(Default)]
 pub struct TorrentManager {
@@ -62,6 +93,9 @@ impl TorrentManager {
                 enable_upnp_port_forwarding: true,
                 ..Default::default()
             }),
+            // Extra tracker discovery for public torrents. librqbit itself
+            // suppresses these for private torrents.
+            trackers: default_public_trackers(),
             ..Default::default()
         };
         let session = Session::new_with_opts(output_dir, options).await
@@ -292,32 +326,6 @@ pub async fn torrent_add(
         "Torrent URL".to_string()
     };
 
-    // Some magnet creators omit trackers and rely entirely on DHT. Add a small
-    // current public fallback set only when the magnet supplied no tracker at all.
-    // Never inject public trackers into a magnet that already carries trackers:
-    // that could disclose a private swarm's info-hash to unrelated operators.
-    let fallback_trackers = if !has_file {
-        let raw = source.as_deref().unwrap_or_default();
-        let has_tracker = url::Url::parse(raw.trim())
-            .ok()
-            .map(|parsed| parsed.query_pairs().any(|(key, value)| key == "tr" && !value.is_empty()))
-            .unwrap_or(false);
-        if raw.trim_start().to_ascii_lowercase().starts_with("magnet:") && !has_tracker {
-            Some(vec![
-                "udp://open.stealth.si:80/announce".to_string(),
-                "udp://tracker.opentrackr.org:1337/announce".to_string(),
-                "udp://tracker.torrent.eu.org:451/announce".to_string(),
-                "udp://open.demonii.com:1337/announce".to_string(),
-                "http://tracker.opentrackr.org:1337/announce".to_string(),
-                "http://tracker.openbittorrent.com:80/announce".to_string(),
-            ])
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-
     let add: AddTorrent<'static> = if has_file {
         let bytes = file_bytes.unwrap();
         if bytes.len() > MAX_TORRENT_FILE_BYTES {
@@ -359,7 +367,6 @@ pub async fn torrent_add(
         // Required to verify/reuse existing pieces after restarting and to seed completed data.
         overwrite: true,
         output_folder: Some(output_dir.to_string_lossy().into_owned()),
-        trackers: fallback_trackers,
         ..Default::default()
     };
 
@@ -478,6 +485,10 @@ pub async fn get_torrents(
                 TorrentStatsState::Initializing { paused: true } => "Paused",
                 TorrentStatsState::Initializing { paused: false } => "Fetching metadata",
                 TorrentStatsState::Live if stats.finished => "Seeding",
+                TorrentStatsState::Live
+                    if stats.live.as_ref()
+                        .map(|live| live.download_speed.as_bytes() == 0)
+                        .unwrap_or(true) => "Finding peers",
                 TorrentStatsState::Live => "Downloading",
                 TorrentStatsState::Paused => "Paused",
                 TorrentStatsState::Error => "Failed",
