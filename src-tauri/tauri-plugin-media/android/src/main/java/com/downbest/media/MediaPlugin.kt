@@ -49,6 +49,7 @@ class CancelDownloadArgs {
 @InvokeArg
 class PublishDownloadArgs {
     var filePath: String = ""
+    var onProgress: Channel? = null
 }
 
 @InvokeArg
@@ -133,7 +134,50 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
         invoke.resolve(result)
     }
 
-    private fun copyToAppDownloads(source: File): File {
+    private fun sendPublishProgress(channel: Channel?, copiedBytes: Long, totalBytes: Long, startedAtNanos: Long) {
+        val elapsedNanos = (System.nanoTime() - startedAtNanos).coerceAtLeast(1L)
+        val payload = JSObject()
+        payload.put("copiedBytes", copiedBytes)
+        payload.put("totalBytes", totalBytes)
+        payload.put("speedBytesSec", (copiedBytes.toDouble() * 1_000_000_000.0 / elapsedNanos).toLong().coerceAtLeast(0L))
+        sendProgressOnMainThread(channel, payload)
+    }
+
+    private fun copyWithProgress(
+        input: java.io.InputStream,
+        output: java.io.OutputStream,
+        totalBytes: Long,
+        channel: Channel?
+    ) {
+        val startedAtNanos = System.nanoTime()
+        val buffer = ByteArray(1024 * 1024)
+        var copiedBytes = 0L
+        var lastReportedBytes = 0L
+        var lastReportedAtNanos = startedAtNanos
+        sendPublishProgress(channel, 0L, totalBytes, startedAtNanos)
+
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            output.write(buffer, 0, count)
+            copiedBytes += count.toLong()
+            val now = System.nanoTime()
+            if (copiedBytes - lastReportedBytes >= 64L * 1024 * 1024 ||
+                now - lastReportedAtNanos >= 500_000_000L ||
+                copiedBytes >= totalBytes
+            ) {
+                sendPublishProgress(channel, copiedBytes, totalBytes, startedAtNanos)
+                lastReportedBytes = copiedBytes
+                lastReportedAtNanos = now
+            }
+        }
+        output.flush()
+        if (copiedBytes != lastReportedBytes) {
+            sendPublishProgress(channel, copiedBytes, totalBytes, startedAtNanos)
+        }
+    }
+
+    private fun copyToAppDownloads(source: File, progressChannel: Channel? = null): File {
         val folder = activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
             ?: File(activity.filesDir, "Downloads")
         if (!folder.exists() && !folder.mkdirs()) {
@@ -159,8 +203,10 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
                 target = reserved ?: throw IllegalStateException("Could not reserve a unique filename in app Downloads.")
             }
             try {
-                source.inputStream().buffered().use { input ->
-                    target.outputStream().buffered().use { output -> input.copyTo(output, 256 * 1024) }
+                source.inputStream().use { input ->
+                    target.outputStream().buffered(1024 * 1024).use { output ->
+                        copyWithProgress(input, output, source.length(), progressChannel)
+                    }
                 }
             } catch (error: Exception) {
                 target.delete()
@@ -198,8 +244,10 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
                         ?: throw IllegalStateException("Android could not create a file in the Downloads folder.")
                     val destination = resolver.openOutputStream(publishedUri!!, "w")
                         ?: throw IllegalStateException("Android could not open the new Downloads file.")
-                    source.inputStream().buffered().use { input ->
-                        destination.buffered().use { output -> input.copyTo(output, 256 * 1024) }
+                    source.inputStream().use { input ->
+                        destination.buffered(1024 * 1024).use { output ->
+                            copyWithProgress(input, output, source.length(), args.onProgress)
+                        }
                     }
                     val ready = ContentValues().apply {
                         put(MediaStore.MediaColumns.IS_PENDING, 0)
@@ -212,7 +260,7 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
                     invoke.resolve(result)
                 } else {
                     // Android 7–9 cannot use MediaStore.Downloads/RELATIVE_PATH.
-                    val fallback = copyToAppDownloads(source)
+                    val fallback = copyToAppDownloads(source, args.onProgress)
                     val result = JSObject()
                     result.put("contentUri", fallback.absolutePath)
                     result.put("fileName", fallback.name)
@@ -228,7 +276,7 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
                     require(source.isFile && source.canRead()) {
                         "The finished file is missing from temporary storage."
                     }
-                    val fallback = copyToAppDownloads(source)
+                    val fallback = copyToAppDownloads(source, args.onProgress)
                     val result = JSObject()
                     result.put("contentUri", fallback.absolutePath)
                     result.put("fileName", fallback.name)
