@@ -616,3 +616,19 @@ pub async fn resume_torrent(
     session.unpause(&handle).await
         .map_err(|error| format!("Could not resume torrent: {error}"))
 }
+#[cfg(test)]
+mod tests {
+    use super::default_public_trackers;
+
+    #[test]
+    fn public_tracker_fallback_contains_current_discovery_endpoints() {
+        let trackers = default_public_trackers();
+        assert!(trackers.len() >= 15);
+        assert!(trackers.contains(
+            &url::Url::parse("udp://open.demonii.com:1337/announce").unwrap()
+        ));
+        assert!(trackers.contains(
+            &url::Url::parse("udp://tracker.opentrackr.org:1337/announce").unwrap()
+        ));
+    }
+}
