@@ -53,6 +53,15 @@ pub struct MediaDownloadResult {
 #[serde(rename_all = "camelCase")]
 pub struct MediaPublishRequest {
     pub file_path: String,
+    pub on_progress: Channel<MediaPublishProgress>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaPublishProgress {
+    pub copied_bytes: u64,
+    pub total_bytes: u64,
+    pub speed_bytes_sec: u64,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
