@@ -29,7 +29,7 @@ use std::hash::{Hash, Hasher};
 #[cfg(any(target_os = "android", target_os = "ios"))]
 use tauri_plugin_media::{MediaDownloadRequest, MediaExt, MediaProgress};
 #[cfg(target_os = "android")]
-use tauri_plugin_media::{MediaCancelRequest, MediaCookiesReadRequest, MediaInspectRequest, MediaOpenRequest, MediaPublishRequest};
+use tauri_plugin_media::{MediaCancelRequest, MediaCookiesReadRequest, MediaInspectRequest, MediaOpenRequest, MediaPublishProgress, MediaPublishRequest};
 
 #[derive(Clone)]
 struct DownloadManager {
@@ -86,6 +86,8 @@ struct DownloadRecord {
     media_title: Option<String>,
     media_thumbnail: Option<String>,
     media_activity: Option<String>,
+    finalizing_bytes: Option<u64>,
+    finalizing_total: Option<u64>,
     cancel_requested: Arc<AtomicBool>,
 }
 
@@ -200,6 +202,8 @@ impl DownloadManager {
                     media_title: item.media_title,
                     media_thumbnail: item.media_thumbnail,
                     media_activity: None,
+                    finalizing_bytes: None,
+                    finalizing_total: None,
                     cancel_requested: Arc::new(AtomicBool::new(should_cancel)),
                 });
                 if should_cancel { cancelled_ids.push(id); }
@@ -460,6 +464,7 @@ struct DownloadView {
     destination: String, file_path: Option<String>, downloaded_bytes: u64, total_bytes: Option<u64>,
     speed_bytes_sec: u64, progress: f64, error: Option<String>,
     media_title: Option<String>, media_thumbnail: Option<String>, media_activity: Option<String>,
+    finalizing_bytes: Option<u64>, finalizing_total: Option<u64>,
 }
 #[derive(Serialize)]
 struct ToolStatus { name: String, available: bool, version: Option<String> }
@@ -468,13 +473,13 @@ fn view_of(record: &DownloadRecord) -> DownloadView {
     let downloaded = record.downloaded.load(Ordering::Relaxed);
     let calculated = record.total.filter(|n| *n > 0)
         .map(|n| (downloaded as f64 / n as f64 * 100.0).clamp(0.0, 100.0)).unwrap_or(0.0);
-    // Keep a small completion gap for active YouTube jobs so a finished
-    // video-only stream cannot make the full item look complete while its audio
-    // stream or final file verification is still running. YouTube can use nearly
-    // the full visual scale; other extractors retain the conservative 92% cap.
+    // Keep a verification gap during the transfer. Once the transfer ends,
+    // expose the separate finalization/save stage up to 99.5%.
     let active_ceiling = if is_youtube_url(&record.url) { 99.0 } else { 92.0 };
     let progress = if record.status == "Completed" {
         100.0
+    } else if record.status == "Finalizing" {
+        record.progress_override.unwrap_or(99.5).clamp(92.0, 99.5)
     } else {
         record.progress_override.unwrap_or(calculated).clamp(0.0, active_ceiling)
     };
@@ -484,31 +489,46 @@ fn view_of(record: &DownloadRecord) -> DownloadView {
         file_path: record.file_path.clone(), downloaded_bytes: downloaded, total_bytes: record.total,
         // Show the live callback sample only. Lifetime averages can incorrectly
         // make a stalled YouTube transfer look as though it is still downloading.
-        speed_bytes_sec: if matches!(record.status.as_str(), "Downloading" | "Extracting media") {
+        speed_bytes_sec: if matches!(record.status.as_str(), "Downloading" | "Extracting media" | "Finalizing") {
             record.speed_bytes_sec
         } else { 0 },
         progress, error: record.error.clone(),
         media_title: record.media_title.clone(),
         media_thumbnail: record.media_thumbnail.clone(),
         media_activity: record.media_activity.clone(),
+        finalizing_bytes: record.finalizing_bytes,
+        finalizing_total: record.finalizing_total,
     }
 }
 fn set_status(manager: &DownloadManager, id: &str, status: &str, error: Option<String>) {
     if let Ok(mut records) = manager.records.lock() {
         if let Some(record) = records.get_mut(id) {
-            if record.status != status && matches!(status, "Connecting" | "Downloading" | "Extracting media") {
+            if record.status != status && matches!(status, "Connecting" | "Downloading" | "Extracting media" | "Finalizing") {
                 record.started = Instant::now();
                 record.speed_bytes_sec = 0;
             }
             if status == "Completed" {
                 record.progress_override = Some(100.0);
                 record.speed_bytes_sec = 0;
+                record.finalizing_bytes = None;
+                record.finalizing_total = None;
+            } else if status == "Finalizing" {
+                record.progress_override = Some(if cfg!(target_os = "android") {
+                    if is_youtube_url(&record.url) { 99.0 } else { 92.0 }
+                } else { 99.5 });
+                record.finalizing_bytes = None;
+                record.finalizing_total = None;
+                record.speed_bytes_sec = 0;
             } else if matches!(status, "Paused" | "Failed" | "Cancelled") {
                 record.speed_bytes_sec = 0;
+                record.finalizing_bytes = None;
+                record.finalizing_total = None;
             }
             record.status = status.to_string();
             record.error = error;
-            if status == "Extracting media" {
+            if status == "Finalizing" {
+                record.media_activity = Some("Finalizing file".to_string());
+            } else if status == "Extracting media" {
                 record.media_activity = Some("Fetching video information".to_string());
             } else if status == "Downloading" {
                 record.media_activity = Some("Downloading media".to_string());
@@ -1429,6 +1449,8 @@ async fn start_download(
         media_title,
         media_thumbnail,
         media_activity: None,
+        finalizing_bytes: None,
+        finalizing_total: None,
         cancel_requested: Arc::new(AtomicBool::new(false)),
     };
     let initial = view_of(&record);
@@ -2107,6 +2129,7 @@ async fn download_http(
         let total = probe_total.ok_or_else(|| "The server did not report the total file size.".to_string())?;
         if partial_len == total && total > 0 {
             drop(probe);
+            set_status(manager, id, "Finalizing", None);
             fs::rename(&temp, target.as_path()).await
                 .map_err(|e| format!("Could not finalize recovered download: {e}"))?;
             return Ok(());
@@ -2116,7 +2139,7 @@ async fn download_http(
         if count > 1 || has_segment_parts {
             drop(probe);
             let progress = progress_counter(manager, id)?;
-            match download_segmented(client, url, target.as_path(), id, total, count, progress, cancel).await {
+            match download_segmented(client, url, target.as_path(), id, total, count, progress, manager, cancel).await {
                 Ok(()) => Ok(()),
                 Err(error) if error == "Cancelled" => Err(error),
                 Err(error) if error.contains("stopped supporting parallel ranges") => {
@@ -2170,7 +2193,7 @@ async fn download_http(
 }
 
 async fn stream_to_target(
-    response: Response, target: &Path, id: &str, _manager: &DownloadManager,
+    response: Response, target: &Path, id: &str, manager: &DownloadManager,
     progress: Arc<AtomicU64>, cancel: &CancellationToken, append: bool, initial_offset: u64,
     expected_total: Option<u64>,
 ) -> Result<(), String> {
@@ -2290,6 +2313,7 @@ async fn stream_to_target(
         ));
     }
 
+    set_status(manager, id, "Finalizing", None);
     file.flush().await.map_err(|e| format!("Could not flush file: {e}"))?;
     file.get_ref().sync_all().await.map_err(|e| format!("Could not sync file: {e}"))?;
     drop(file);
@@ -2300,7 +2324,7 @@ async fn stream_to_target(
 async fn download_segmented(
     client: &Client, url: &str, target: &Path, id: &str,
     total: u64, count: usize, progress: Arc<AtomicU64>,
-    cancel: &CancellationToken,
+    manager: &DownloadManager, cancel: &CancellationToken,
 ) -> Result<(), String> {
     let parts_dir = job_work_dir(id).join("http-parts");
     fs::create_dir_all(&parts_dir).await.map_err(|e| format!("Cannot create temporary folder: {e}"))?;
@@ -2339,12 +2363,36 @@ async fn download_segmented(
     progress.store(existing_total, Ordering::Relaxed);
     let parts = try_join_all(jobs).await?;
     if cancel.is_cancelled() { return Err("Cancelled".into()); }
+    set_status(manager, id, "Finalizing", None);
     let temp = PathBuf::from(format!("{}.downbest-{}.tmp", target.display(), id));
     let output = File::create(&temp).await.map_err(|e| format!("Cannot create output file: {e}"))?;
     let mut output = BufWriter::with_capacity(1024 * 1024, output);
+    let mut assembled = 0u64;
+    let assembly_started = Instant::now();
     for part_path in parts {
-        let mut part = File::open(&part_path).await.map_err(|e| format!("A download segment is missing: {e}"))?;
-        tokio::io::copy(&mut part, &mut output).await.map_err(|e| format!("Could not assemble download: {e}"))?;
+        let part_file = File::open(&part_path).await
+            .map_err(|e| format!("A download segment is missing: {e}"))?;
+        let mut part = tokio::io::BufReader::with_capacity(1024 * 1024, part_file);
+        let mut buffer = vec![0u8; 1024 * 1024];
+        loop {
+            let count = part.read(&mut buffer).await
+                .map_err(|e| format!("Could not read a download segment: {e}"))?;
+            if count == 0 { break; }
+            output.write_all(&buffer[..count]).await
+                .map_err(|e| format!("Could not assemble download: {e}"))?;
+            assembled = assembled.saturating_add(count as u64);
+            if let Ok(mut records) = manager.records.lock() {
+                if let Some(record) = records.get_mut(id) {
+                    record.finalizing_bytes = Some(assembled.min(total));
+                    record.finalizing_total = Some(total);
+                    let elapsed = assembly_started.elapsed().as_secs_f64();
+                    record.speed_bytes_sec = if elapsed > 0.05 { (assembled as f64 / elapsed) as u64 } else { 0 };
+                    let ratio = (assembled as f64 / total as f64).clamp(0.0, 1.0);
+                    let base = if cfg!(target_os = "android") { 92.0 } else { 92.0 };
+                    record.progress_override = Some(base + (99.5 - base) * ratio);
+                }
+            }
+        }
     }
     output.flush().await.map_err(|e| format!("Could not flush output: {e}"))?;
     output.get_ref().sync_all().await.map_err(|e| format!("Could not sync output: {e}"))?;
@@ -2480,6 +2528,23 @@ async fn run_media_download(
 
 
 #[cfg(target_os = "android")]
+fn update_publish_progress(manager: &DownloadManager, id: &str, progress: &MediaPublishProgress) {
+    if progress.total_bytes == 0 { return; }
+    if let Ok(mut records) = manager.records.lock() {
+        if let Some(record) = records.get_mut(id) {
+            let ratio = (progress.copied_bytes as f64 / progress.total_bytes as f64).clamp(0.0, 1.0);
+            let base = if is_youtube_url(&record.url) { 99.0 } else { 92.0 };
+            record.status = "Finalizing".into();
+            record.media_activity = Some("Saving to Downloads".into());
+            record.finalizing_bytes = Some(progress.copied_bytes.min(progress.total_bytes));
+            record.finalizing_total = Some(progress.total_bytes);
+            record.progress_override = Some(base + (99.5 - base) * ratio);
+            record.speed_bytes_sec = progress.speed_bytes_sec;
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
 async fn publish_completed_download(app: &AppHandle, manager: &DownloadManager, id: &str) -> Result<(), String> {
     let (source_path, destination) = {
         let records = manager.records.lock().map_err(|_| "Download queue is unavailable.".to_string())?;
@@ -2493,9 +2558,23 @@ async fn publish_completed_download(app: &AppHandle, manager: &DownloadManager, 
     if !Path::new(&source_path).is_file() {
         return Err("The finished file is missing before it could be copied to Downloads.".into());
     }
+    set_status(manager, id, "Finalizing", None);
+    if let Ok(mut records) = manager.records.lock() {
+        if let Some(record) = records.get_mut(id) {
+            record.media_activity = Some("Saving to Downloads".into());
+        }
+    }
+    let progress_manager = manager.clone();
+    let progress_id = id.to_string();
+    let on_progress = tauri::ipc::Channel::new(move |body| {
+        if let Ok(progress) = body.deserialize::<MediaPublishProgress>() {
+            update_publish_progress(&progress_manager, &progress_id, &progress);
+        }
+        Ok(())
+    });
     let handle = app.clone();
     let published = tokio::task::spawn_blocking(move || {
-        handle.media().publish_download(MediaPublishRequest { file_path: source_path })
+        handle.media().publish_download(MediaPublishRequest { file_path: source_path, on_progress })
     }).await.map_err(|error| format!("Android Downloads worker failed: {error}"))?
         .map_err(|error| format!("Could not publish the finished file to Downloads: {error}"))?;
     let is_public_download = published.content_uri.starts_with("content://");
@@ -3198,6 +3277,8 @@ mod lite_mode_tests {
             media_title: None,
             media_thumbnail: None,
             media_activity: None,
+            finalizing_bytes: None,
+            finalizing_total: None,
             cancel_requested: Arc::new(AtomicBool::new(false)),
         };
 
@@ -3353,6 +3434,8 @@ mod lite_mode_tests {
             media_title: None,
             media_thumbnail: None,
             media_activity: None,
+            finalizing_bytes: None,
+            finalizing_total: None,
             cancel_requested: Arc::new(AtomicBool::new(false)),
         }
     }
