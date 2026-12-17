@@ -2388,8 +2388,7 @@ async fn download_segmented(
                     let elapsed = assembly_started.elapsed().as_secs_f64();
                     record.speed_bytes_sec = if elapsed > 0.05 { (assembled as f64 / elapsed) as u64 } else { 0 };
                     let ratio = (assembled as f64 / total as f64).clamp(0.0, 1.0);
-                    let base = if cfg!(target_os = "android") { 92.0 } else { 92.0 };
-                    record.progress_override = Some(base + (99.5 - base) * ratio);
+                    record.progress_override = Some(92.0 + (99.5 - 92.0) * ratio);
                 }
             }
         }
@@ -2857,6 +2856,7 @@ async fn run_media_download(
     let _ = stdout_task.await;
     let stderr_text = stderr_task.await.unwrap_or_default();
     if status.success() {
+        set_status(manager, id, "Finalizing", None);
         let recorded = manager.records.lock().ok()
             .and_then(|records| records.get(id).and_then(|record| record.file_path.clone()))
             .filter(|path| Path::new(path).is_file());
@@ -3484,6 +3484,22 @@ mod lite_mode_tests {
         let records = manager.records.lock().expect("lock queue");
         let completed = records.get("yt-dlp-stream-finish").expect("completed media job");
         assert_eq!(super::view_of(completed).progress, 100.0);
+    }
+
+    #[test]
+    fn finalizing_progress_reports_copy_bytes_without_marking_complete() {
+        let mut record = queued_record("finalizing-copy");
+        record.status = "Finalizing".into();
+        record.progress_override = Some(96.25);
+        record.finalizing_bytes = Some(425);
+        record.finalizing_total = Some(1_000);
+        record.speed_bytes_sec = 250;
+
+        let view = super::view_of(&record);
+        assert_eq!(view.progress, 96.25);
+        assert_eq!(view.finalizing_bytes, Some(425));
+        assert_eq!(view.finalizing_total, Some(1_000));
+        assert_eq!(view.speed_bytes_sec, 250);
     }
 
     #[test]
