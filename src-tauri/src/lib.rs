@@ -95,6 +95,7 @@ fn build_http_client() -> Client {
     Client::builder()
         .user_agent("DownBest/1.0 (+https://github.com/nazim-assdi/DownBest)")
         .connect_timeout(std::time::Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::limited(20))
         // Keep TLS/TCP connections warm and reusable between separate queue items.
         .pool_idle_timeout(std::time::Duration::from_secs(90))
         .pool_max_idle_per_host(32)
@@ -1934,6 +1935,30 @@ fn effective_segment_count(total_bytes: u64, requested: usize) -> usize {
     requested.min(((total_bytes / TARGET_SEGMENT_BYTES).max(1)) as usize).max(1)
 }
 
+fn should_fallback_from_segmented_error(error: &str) -> bool {
+    let message = error.to_ascii_lowercase();
+    [
+        "server stopped supporting parallel ranges",
+        "segment connection failed",
+        "segment interrupted",
+        "segment size mismatch",
+        "download stalled",
+        "segment timed out",
+        "connection reset",
+        "connection closed",
+        "unexpected eof",
+        "unexpected end of file",
+        "http 408",
+        "http 425",
+        "http 429",
+        "http 500",
+        "http 502",
+        "http 503",
+        "http 504",
+        "temporarily unavailable",
+    ].iter().any(|part| message.contains(part))
+}
+
 fn parse_content_range_span(
     value: Option<&header::HeaderValue>,
 ) -> Option<(u64, u64, Option<u64>)> {
@@ -1969,6 +1994,7 @@ fn saved_validators(manager: &DownloadManager, id: &str) -> (Option<String>, Opt
 }
 async fn response_from_offset(
     client: &Client, url: &str, offset: u64, etag: Option<&str>, last_modified: Option<&str>,
+    cancel: &CancellationToken,
 ) -> Result<(Response, bool), String> {
     let mut request = client.get(url).header(header::RANGE, format!("bytes={offset}-"));
     if let Some(value) = etag.or(last_modified) {
@@ -1976,7 +2002,7 @@ async fn response_from_offset(
             request = request.header(header::IF_RANGE, header_value);
         }
     }
-    let response = request.send().await.map_err(|e| format!("Resume request failed: {e}"))?;
+    let response = send_http_request(request, cancel, "Resume request failed").await?;
     if response.status() == StatusCode::PARTIAL_CONTENT {
         let (start, end, total) = parse_content_range_span(response.headers().get(header::CONTENT_RANGE))
             .ok_or_else(|| "The server returned an invalid Content-Range while resuming.".to_string())?;
@@ -1990,6 +2016,23 @@ async fn response_from_offset(
     }
     if response.status().is_success() { return Ok((response, false)); }
     Err(format!("Server returned HTTP {} while resuming.", response.status()))
+}
+
+async fn send_http_request(
+    request: reqwest::RequestBuilder,
+    cancel: &CancellationToken,
+    operation: &str,
+) -> Result<Response, String> {
+    tokio::select! {
+        _ = cancel.cancelled() => Err("Cancelled".into()),
+        result = tokio::time::timeout(std::time::Duration::from_secs(30), request.send()) => {
+            match result {
+                Err(_) => Err(format!("{operation} timed out after 30 seconds.")),
+                Ok(Err(error)) => Err(format!("{operation}: {error}")),
+                Ok(Ok(response)) => Ok(response),
+            }
+        }
+    }
 }
 
 async fn download_http_without_range_support(
@@ -2008,15 +2051,11 @@ async fn download_http_without_range_support(
     // Some file hosts reject the one-byte Range probe (416/405/501) even
     // though a normal GET works. Retry once without Range and stream the
     // complete response instead of requiring byte-range support.
-    let response = tokio::select! {
-        _ = cancel.cancelled() => return Err("Cancelled".into()),
-        result = tokio::time::timeout(
-            std::time::Duration::from_secs(30),
-            client.get(url).send(),
-        ) => result
-            .map_err(|_| "The server did not respond to a normal download request within 30 seconds.".to_string())?
-            .map_err(|error| format!("Fallback download connection failed: {error}"))?,
-    };
+    let response = send_http_request(
+        client.get(url),
+        cancel,
+        "Fallback download connection failed",
+    ).await?;
     if !response.status().is_success() {
         return Err(format!(
             "Server returned HTTP {} on a normal download request.",
@@ -2070,11 +2109,11 @@ async fn download_http(
     let previous_len = fs::metadata(&original_temp).await.map(|meta| meta.len()).unwrap_or(0);
     let parts_dir = job_work_dir(id).join("http-parts");
     let (previous_etag, previous_modified) = saved_validators(manager, id);
-    let probe = tokio::time::timeout(
-        std::time::Duration::from_secs(30),
-        client.get(url).header(header::RANGE, "bytes=0-0").send(),
-    ).await.map_err(|_| "The server did not respond to the download probe within 30 seconds.".to_string())?
-        .map_err(|e| format!("Connection failed: {e}"))?;
+    let probe = send_http_request(
+        client.get(url).header(header::RANGE, "bytes=0-0"),
+        cancel,
+        "Download probe connection failed",
+    ).await?;
 
     let probe_total = if probe.status() == StatusCode::PARTIAL_CONTENT {
         match parse_content_range_span(probe.headers().get(header::CONTENT_RANGE)) {
@@ -2142,11 +2181,14 @@ async fn download_http(
             match download_segmented(client, url, target.as_path(), id, total, count, progress, manager, cancel).await {
                 Ok(()) => Ok(()),
                 Err(error) if error == "Cancelled" => Err(error),
-                Err(error) if error.contains("stopped supporting parallel ranges") => {
+                Err(error) if should_fallback_from_segmented_error(&error) => {
                     let _ = fs::remove_dir_all(&parts_dir).await;
                     reset_progress(manager, id);
-                    let response = client.get(url).send().await
-                        .map_err(|e| format!("Parallel download failed and fallback connection failed: {e}"))?;
+                    let response = send_http_request(
+                        client.get(url),
+                        cancel,
+                        "Parallel download fallback connection failed",
+                    ).await?;
                     if !response.status().is_success() {
                         return Err(format!("Parallel download fallback returned HTTP {}", response.status()));
                     }
@@ -2159,13 +2201,16 @@ async fn download_http(
             drop(probe);
             let (response, append) = if partial_len > 0 {
                 let (response, append) = response_from_offset(
-                    client, url, partial_len, current_etag.as_deref(), current_modified.as_deref()
+                    client, url, partial_len, current_etag.as_deref(), current_modified.as_deref(), cancel
                 ).await?;
                 if !append { partial_len = 0; }
                 (response, append)
             } else {
-                let response = client.get(url).send().await
-                    .map_err(|e| format!("Download request failed: {e}"))?;
+                let response = send_http_request(
+                    client.get(url),
+                    cancel,
+                    "Download request failed",
+                ).await?;
                 if !response.status().is_success() {
                     return Err(format!("Server returned HTTP {}", response.status()));
                 }
@@ -2178,7 +2223,7 @@ async fn download_http(
         let total = probe_total;
         let (response, append) = if partial_len > 0 {
             let (response, append) = response_from_offset(
-                client, url, partial_len, current_etag.as_deref(), current_modified.as_deref()
+                client, url, partial_len, current_etag.as_deref(), current_modified.as_deref(), cancel
             ).await?;
             if !append { partial_len = 0; }
             (response, append)
@@ -2414,8 +2459,11 @@ async fn download_piece(
     }
     if existing == expected { return Ok(()); }
     let offset = start + existing;
-    let response = client.get(&url).header(header::RANGE, format!("bytes={offset}-{end}"))
-        .send().await.map_err(|e| format!("Segment connection failed: {e}"))?;
+    let response = send_http_request(
+        client.get(&url).header(header::RANGE, format!("bytes={offset}-{end}")),
+        &cancel,
+        "Segment connection failed",
+    ).await?;
     if response.status() != StatusCode::PARTIAL_CONTENT {
         return Err(format!("Server stopped supporting parallel ranges (HTTP {}).", response.status()));
     }
@@ -4062,6 +4110,26 @@ mod lite_mode_tests {
         assert_eq!(effective_segment_count(64 * 1024 * 1024, 32), 16);
         assert_eq!(effective_segment_count(256 * 1024 * 1024, 16), 16);
         assert_eq!(effective_segment_count(256 * 1024 * 1024, 2), 2);
+    }
+
+    #[test]
+    fn failed_parallel_http_requests_fall_back_but_disk_errors_do_not() {
+        for error in [
+            "Segment connection failed: HTTP 429",
+            "Segment interrupted: connection reset by peer",
+            "Server stopped supporting parallel ranges (HTTP 403)",
+            "Download stalled: no data was received",
+            "Segment size mismatch: expected 100, received 90",
+        ] {
+            assert!(super::should_fallback_from_segmented_error(error), "{error}");
+        }
+        for error in [
+            "Segment disk write failed: permission denied",
+            "Cannot open segment file: access denied",
+            "Cannot create temporary folder: no space left",
+        ] {
+            assert!(!super::should_fallback_from_segmented_error(error), "{error}");
+        }
     }
 }
 
